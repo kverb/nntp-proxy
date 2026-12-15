@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Stats rollup exporter for the NNTP gateway. Runs ON hallouminati.
+"""Stats rollup exporter for the NNTP gateway. Runs locally on nookie.
 
-Reads the live counters DB (read-only) and /etc/nntp-proxy/config.json,
-prints ONE JSON document to stdout. No usernames/passwords from the
-config are exported: economics fields are whitelisted.
+Reads the gateway's HTTPS export document (a file path argument, or
+stdin when no argument or "-" is given) and prints ONE rollup JSON
+document to stdout. The export document carries counters, events and
+gateway_status rows in the gateway DB's field shape, so the rollup
+computation below is unchanged from the former sqlite version.
+Economics still come from an optional gateway config file (--config,
+or /etc/nntp-proxy/config.json when present): the export document has
+no economics, so without a config economics is {} and every pool_cap
+falls back to DEFAULT_POOL_CAP. No usernames/passwords from the config
+are exported: economics fields are whitelisted.
 
 Counter names (verified against the live DB, see counters.go):
   usenet.<provider>.attempts|hits|misses|errors|bytes|sole_source
@@ -20,7 +27,7 @@ Windows: a (counter, period) exists at exactly one resolution tier
 """
 import argparse
 import json
-import sqlite3
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -81,15 +88,49 @@ def parse_counter(counter):
     return None
 
 
+def parse_timestamp(value):
+    """Parse an RFC3339 timestamp to an aware UTC datetime, or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def main():
     ap = argparse.ArgumentParser(description="NNTP gateway stats rollup exporter")
-    ap.add_argument("--db", default=None, help="counters DB (default: config sqlite_path)")
-    ap.add_argument("--config", default="/etc/nntp-proxy/config.json")
+    ap.add_argument("export", nargs="?", default="-",
+                    help="gateway /export JSON file (default: stdin)")
+    ap.add_argument("--config", default=None,
+                    help="gateway config for economics (default: "
+                         "/etc/nntp-proxy/config.json when present)")
     args = ap.parse_args()
 
-    with open(args.config, encoding="utf-8") as f:
-        cfg = json.load(f)
-    db_path = args.db or cfg.get("sqlite_path") or "/var/lib/nntp-proxy/attempts.db"
+    if args.export == "-":
+        export = json.load(sys.stdin)
+    else:
+        with open(args.export, encoding="utf-8") as f:
+            export = json.load(f)
+    if not isinstance(export, dict):
+        print("export document is not a JSON object", file=sys.stderr)
+        return 1
+
+    cfg = {}
+    config_path = args.config
+    if config_path is None and os.path.exists("/etc/nntp-proxy/config.json"):
+        config_path = "/etc/nntp-proxy/config.json"
+    if config_path is not None:
+        with open(config_path, encoding="utf-8") as f:
+            cfg = json.load(f)
 
     # Economics + pool caps from config, whitelisted fields only.
     economics = {}
@@ -105,7 +146,9 @@ def main():
         economics[name] = entry
         pool_caps[name] = int(entry["max_connections"] or DEFAULT_POOL_CAP)
 
-    now = datetime.now(timezone.utc)
+    # The rollup describes the export snapshot, so its exported_at is
+    # "now" for every window and series cutoff below.
+    now = parse_timestamp(export.get("exported_at")) or datetime.now(timezone.utc)
     cutoffs = {
         "24h": (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "30d": (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -151,88 +194,88 @@ def main():
         key = dt.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:00:00Z")
         return key if key in series_buckets else None
 
-    con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
-    try:
-        rows = con.execute(
-            "SELECT counter, minute, res, SUM(value) FROM counters GROUP BY counter, minute, res"
-        ).fetchall()
-        for counter, minute, res, value in rows:
-            parsed = parse_counter(counter)
-            if parsed is None:
-                continue
-            kind, name, field, bucket = parsed
-            value = int(value)
-            if kind == "client":
-                # Client counters carry only attempts|hits|bytes (see
-                # record() in counters.go): no misses/errors split and
-                # no per-client provider grain exists to export.
-                c = clients.setdefault(
-                    name, {"username": name, "attempts": 0, "hits": 0, "bytes": 0})
-                c[field] += value
-                for window, cutoff in cutoffs.items():
-                    if cutoff is not None and minute < cutoff:
-                        continue
-                    wc = windows[window]["clients"].setdefault(
-                        name, {"attempts": 0, "hits": 0, "bytes": 0})
-                    wc[field] += value
-                key = series_bucket(minute, res)
-                if key is not None:
-                    sc = series_buckets[key]["clients"].setdefault(
-                        name, {"attempts": 0, "hits": 0, "bytes": 0})
-                    sc[field] += value
-                continue
+    for row in export.get("counters") or []:
+        if not isinstance(row, dict):
+            continue
+        counter = row.get("counter")
+        if not isinstance(counter, str):
+            continue
+        minute = row.get("minute")
+        if not isinstance(minute, str):
+            continue
+        res = row.get("res")
+        parsed = parse_counter(counter)
+        if parsed is None:
+            continue
+        kind, name, field, bucket = parsed
+        value = int(row.get("value") or 0)
+        if kind == "client":
+            # Client counters carry only attempts|hits|bytes (see
+            # record() in counters.go): no misses/errors split and
+            # no per-client provider grain exists to export.
+            c = clients.setdefault(
+                name, {"username": name, "attempts": 0, "hits": 0, "bytes": 0})
+            c[field] += value
             for window, cutoff in cutoffs.items():
                 if cutoff is not None and minute < cutoff:
                     continue
-                providers = windows[window]["providers"]
-                p = providers.setdefault(name, empty_provider())
-                if bucket is not None:
-                    p["age"][bucket][field] += value
-                else:
-                    p[field] += value
-            if bucket is None and field in ("attempts", "hits", "bytes"):
-                key = series_bucket(minute, res)
-                if key is not None:
-                    entry = series_buckets[key]
-                    entry["total"][field] += value
-                    prov = entry["providers"].setdefault(
-                        name, {"attempts": 0, "hits": 0, "bytes": 0})
-                    prov[field] += value
+                wc = windows[window]["clients"].setdefault(
+                    name, {"attempts": 0, "hits": 0, "bytes": 0})
+                wc[field] += value
+            key = series_bucket(minute, res)
+            if key is not None:
+                sc = series_buckets[key]["clients"].setdefault(
+                    name, {"attempts": 0, "hits": 0, "bytes": 0})
+                sc[field] += value
+            continue
+        for window, cutoff in cutoffs.items():
+            if cutoff is not None and minute < cutoff:
+                continue
+            providers = windows[window]["providers"]
+            p = providers.setdefault(name, empty_provider())
+            if bucket is not None:
+                p["age"][bucket][field] += value
+            else:
+                p[field] += value
+        if bucket is None and field in ("attempts", "hits", "bytes"):
+            key = series_bucket(minute, res)
+            if key is not None:
+                entry = series_buckets[key]
+                entry["total"][field] += value
+                prov = entry["providers"].setdefault(
+                    name, {"attempts": 0, "hits": 0, "bytes": 0})
+                prov[field] += value
 
-        status = []
-        seen = set()
-        try:
-            status_rows = con.execute(
-                "SELECT provider, state, breaker, pool_in_use FROM gateway_status ORDER BY provider"
-            ).fetchall()
-        except sqlite3.Error:
-            status_rows = []
-        for provider, state, breaker, pool_in_use in status_rows:
-            seen.add(provider)
+    status = []
+    seen = set()
+    for row in export.get("gateway_status") or []:
+        if not isinstance(row, dict):
+            continue
+        provider = row.get("provider")
+        if not provider:
+            continue
+        seen.add(provider)
+        status.append({
+            "name": provider, "state": row.get("state"), "breaker": row.get("breaker"),
+            "pool_in_use": int(row.get("pool_in_use") or 0),
+            "pool_cap": pool_caps.get(provider, DEFAULT_POOL_CAP),
+        })
+    for name in economics:
+        if name not in seen:
             status.append({
-                "name": provider, "state": state, "breaker": breaker,
-                "pool_in_use": int(pool_in_use),
-                "pool_cap": pool_caps.get(provider, DEFAULT_POOL_CAP),
+                "name": name, "state": "down", "breaker": "unknown",
+                "pool_in_use": 0, "pool_cap": pool_caps.get(name, DEFAULT_POOL_CAP),
             })
-        for name in economics:
-            if name not in seen:
-                status.append({
-                    "name": name, "state": "down", "breaker": "unknown",
-                    "pool_in_use": 0, "pool_cap": pool_caps.get(name, DEFAULT_POOL_CAP),
-                })
-        status.sort(key=lambda s: s["name"])
+    status.sort(key=lambda s: s["name"])
 
-        events = []
-        try:
-            event_rows = con.execute(
-                "SELECT ts, kind, provider, detail FROM events ORDER BY rowid DESC LIMIT 20"
-            ).fetchall()
-        except sqlite3.Error:
-            event_rows = []
-        for ts, kind, provider, detail in event_rows:
-            events.append({"ts": ts, "kind": kind, "provider": provider, "detail": detail})
-    finally:
-        con.close()
+    # The export carries the latest 500 events in rowid order; the
+    # rollup keeps the latest 20, newest first, without rowid.
+    event_rows = [e for e in export.get("events") or [] if isinstance(e, dict)]
+    event_rows.sort(key=lambda e: e.get("rowid") or 0, reverse=True)
+    events = []
+    for e in event_rows[:20]:
+        events.append({"ts": e.get("ts"), "kind": e.get("kind"),
+                       "provider": e.get("provider"), "detail": e.get("detail")})
 
     series = {
         "bucket": "hour",
