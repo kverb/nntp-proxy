@@ -1,0 +1,90 @@
+{
+  "listen_address": "0.0.0.0",
+  "tls_cert": "/etc/nntp-proxy/cert.pem",
+  "tls_key": "/etc/nntp-proxy/key.pem",
+  "sqlite_path": "/var/lib/nntp-proxy/attempts.db",
+  "stats": {
+    "sample_rate": 1.0,
+    "raw_log": false
+  },
+  "export": {
+    "listen": ":9118",
+    "token": ""
+  },
+  "listeners": [
+    {
+      "port": 9101,
+      "name": "provider-1",
+      "upstream": "news1.example.invalid:563",
+      "economics": {
+        "type": "unlimited",
+        "price_cents": 12000,
+        "currency": "USD",
+        "term_months": 12,
+        "renews_at": "2027-11-24",
+        "max_connections": 32,
+        "backbone": "example"
+      },
+      "username": "example-provider-user-1",
+      "password": "example-provider-password-1"
+    },
+    {
+      "port": 9102,
+      "name": "provider-2",
+      "upstream": "news2.example.invalid:563",
+      "economics": {
+        "type": "block",
+        "price_cents": 5000,
+        "currency": "USD",
+        "block_total_bytes": 1000000000000,
+        "block_used_baseline_bytes": 0,
+        "block_started_at": "2026-11-01",
+        "max_connections": 20,
+        "backbone": "example"
+      },
+      "username": "example-provider-user-2",
+      "password": "example-provider-password-2"
+    },
+    {
+      "port": 9103,
+      "name": "provider-3",
+      "upstream": "news3.example.invalid:563",
+      "username": "example-provider-user-3",
+      "password": "example-provider-password-3"
+    },
+    {
+      "port": 9104,
+      "name": "provider-4",
+      "upstream": "news4.example.invalid:563",
+      "username": "example-provider-user-4",
+      "password": "example-provider-password-4"
+    },
+    {
+      "port": 9105,
+      "name": "provider-5",
+      "upstream": "news5.example.invalid:563",
+      "username": "example-provider-user-5",
+      "password": "example-provider-password-5"
+    },
+    {
+      "port": 9106,
+      "name": "provider-6",
+      "upstream": "news6.example.invalid:563",
+      "username": "example-provider-user-6",
+      "password": "example-provider-password-6"
+    },
+    {
+      "port": 9107,
+      "name": "provider-7",
+      "upstream": "news7.example.invalid:563",
+      "username": "example-provider-user-7",
+      "password": "example-provider-password-7"
+    }
+  ],
+  "clients": [
+    {
+      "username": "example-client",
+      "password": "example-client-password"
+    }
+  ]
+}
