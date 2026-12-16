@@ -1,0 +1,38 @@
+{
+ "listeners": [
+  {
+   "name": "Usenet.farm",
+   "max_connections": 50,
+   "username": "secret-user",
+   "password": "secret-pass",
+   "economics": {
+    "type": "unlimited",
+    "backbone": "UsenetExpress",
+    "price_cents": 4995,
+    "currency": "USD",
+    "term_months": 12,
+    "renews_at": "2027-01-01",
+    "unexpected": "DROP-ME"
+   }
+  },
+  {
+   "name": "BlockAcct",
+   "economics": {
+    "type": "block",
+    "max_connections": 25,
+    "block_total_bytes": 1000000,
+    "block_used_baseline_bytes": 10,
+    "block_started_at": "2026-01-01T00:00:00Z"
+   }
+  },
+  {
+   "name": "NoEco",
+   "max_connections": 33
+  },
+  {
+   "economics": {
+    "type": "nameless-should-be-skipped"
+   }
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+name = "nntp-stats-publisher"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+# One publish tick every 5 minutes (rollup + raw archive merge).
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Same bucket and binding name the Rutter Worker reads through
+# (GATEWAY_STATS in ~/repos/rutter/wrangler.toml, key
+# rollup/latest.json). The archive objects land alongside under
+# archive/.
+[[r2_buckets]]
+binding = "GATEWAY_STATS"
+bucket_name = "nntp-proxy-stats"
+
+# Analytics Engine: hot ~3-month query layer in front of the R2
+# archive (one point per provider per publish cycle, see
+# src/analytics.ts). Never replaces the archive; write failures
+# are caught and counted in the publish log.
+[[analytics_engine_datasets]]
+binding = "GATEWAY_ANALYTICS"
+dataset = "nntp_gateway_stats"
+
+# Non-secret config only. The bearer token is a secret, set once by
+# the coordinator (never a literal here, never printed):
+#   wrangler secret put GATEWAY_EXPORT_TOKEN < ~/.config/nntp-export-token
+# ECONOMICS_JSON is optional: a gateway config document
+# ({"listeners": [...]}) or an already-whitelisted economics map.
+# Unset, economics are carried forward from the rollup in R2.
+[vars]
+EXPORT_URL = "https://nntp.hallouminati.net:9118/export"
+
+[observability]
+enabled = true

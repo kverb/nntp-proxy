@@ -1,0 +1,407 @@
+{
+ "gateway_id": "edge-gw",
+ "exported_at": "2026-12-15T12:00:00Z",
+ "counters": [
+  {
+   "counter": "usenet.Usenet.farm.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 10
+  },
+  {
+   "counter": "usenet.Usenet.farm.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 7
+  },
+  {
+   "counter": "usenet.Usenet.farm.misses",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 2
+  },
+  {
+   "counter": "usenet.Usenet.farm.errors",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.bytes",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 123456
+  },
+  {
+   "counter": "usenet.Usenet.farm.sole_source",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 3
+  },
+  {
+   "counter": "usenet.Usenet.farm.rescue.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 4
+  },
+  {
+   "counter": "usenet.Usenet.farm.rescue.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 2
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.0-7d.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.0-7d.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.8-30d.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.8-30d.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.31-90d.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.31-90d.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.91-365d.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.91-365d.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.366-730d.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.366-730d.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.gt730d.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.gt730d.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.unknown.attempts",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 5
+  },
+  {
+   "counter": "usenet.Usenet.farm.age.unknown.hits",
+   "minute": "2026-12-15T11:59:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Newsgroup Ninja.attempts",
+   "minute": "2026-12-14T12:00:00Z",
+   "res": "m",
+   "value": 20
+  },
+  {
+   "counter": "usenet.Newsgroup Ninja.attempts",
+   "minute": "2026-12-14T11:59:00Z",
+   "res": "m",
+   "value": 30
+  },
+  {
+   "counter": "usenet.Newsgroup Ninja.attempts",
+   "minute": "2026-11-15T12:00:00Z",
+   "res": "h",
+   "value": 40
+  },
+  {
+   "counter": "usenet.Newsgroup Ninja.attempts",
+   "minute": "2026-01-01T00:00:00Z",
+   "res": "d",
+   "value": 50
+  },
+  {
+   "counter": "usenet.Newsgroup Ninja.bytes",
+   "minute": "2026-12-10T05:30:00Z",
+   "res": "h",
+   "value": 999
+  },
+  {
+   "counter": "usenet.Backup.rescue.attempts",
+   "minute": "2026-12-15T10:00:00Z",
+   "res": "m",
+   "value": 6
+  },
+  {
+   "counter": "usenet.client.alice.attempts",
+   "minute": "2026-12-15T11:00:00Z",
+   "res": "m",
+   "value": 11
+  },
+  {
+   "counter": "usenet.client.alice.hits",
+   "minute": "2026-12-15T11:00:00Z",
+   "res": "m",
+   "value": 9
+  },
+  {
+   "counter": "usenet.client.alice.bytes",
+   "minute": "2026-12-15T11:00:00Z",
+   "res": "m",
+   "value": 555
+  },
+  {
+   "counter": "usenet.client.bob.smith.attempts",
+   "minute": "2026-11-01T00:00:00Z",
+   "res": "d",
+   "value": 77
+  },
+  {
+   "counter": "usenet.proxy.flush_errors",
+   "minute": "2026-12-15T11:00:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "other.counter.attempts",
+   "minute": "2026-12-15T11:00:00Z",
+   "res": "m",
+   "value": 1
+  },
+  {
+   "counter": "usenet.Usenet.farm.unknownsuffix",
+   "minute": "2026-12-15T11:00:00Z",
+   "res": "m",
+   "value": 1
+  }
+ ],
+ "events": [
+  {
+   "rowid": 1,
+   "ts": "2026-12-15T10:01:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 1"
+  },
+  {
+   "rowid": 2,
+   "ts": "2026-12-15T10:02:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 2"
+  },
+  {
+   "rowid": 3,
+   "ts": "2026-12-15T10:03:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 3"
+  },
+  {
+   "rowid": 4,
+   "ts": "2026-12-15T10:04:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 4"
+  },
+  {
+   "rowid": 5,
+   "ts": "2026-12-15T10:05:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 5"
+  },
+  {
+   "rowid": 6,
+   "ts": "2026-12-15T10:06:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 6"
+  },
+  {
+   "rowid": 7,
+   "ts": "2026-12-15T10:07:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 7"
+  },
+  {
+   "rowid": 8,
+   "ts": "2026-12-15T10:08:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 8"
+  },
+  {
+   "rowid": 9,
+   "ts": "2026-12-15T10:09:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 9"
+  },
+  {
+   "rowid": 10,
+   "ts": "2026-12-15T10:10:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 10"
+  },
+  {
+   "rowid": 11,
+   "ts": "2026-12-15T10:11:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 11"
+  },
+  {
+   "rowid": 12,
+   "ts": "2026-12-15T10:12:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 12"
+  },
+  {
+   "rowid": 13,
+   "ts": "2026-12-15T10:13:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 13"
+  },
+  {
+   "rowid": 14,
+   "ts": "2026-12-15T10:14:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 14"
+  },
+  {
+   "rowid": 15,
+   "ts": "2026-12-15T10:15:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 15"
+  },
+  {
+   "rowid": 16,
+   "ts": "2026-12-15T10:16:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 16"
+  },
+  {
+   "rowid": 17,
+   "ts": "2026-12-15T10:17:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 17"
+  },
+  {
+   "rowid": 18,
+   "ts": "2026-12-15T10:18:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 18"
+  },
+  {
+   "rowid": 19,
+   "ts": "2026-12-15T10:19:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 19"
+  },
+  {
+   "rowid": 20,
+   "ts": "2026-12-15T10:20:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 20"
+  },
+  {
+   "rowid": 21,
+   "ts": "2026-12-15T10:21:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 21"
+  },
+  {
+   "rowid": 22,
+   "ts": "2026-12-15T10:22:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 22"
+  },
+  {
+   "rowid": 23,
+   "ts": "2026-12-15T10:23:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 23"
+  },
+  {
+   "rowid": 24,
+   "ts": "2026-12-15T10:24:00Z",
+   "kind": "breaker_recover",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 24"
+  },
+  {
+   "rowid": 25,
+   "ts": "2026-12-15T10:25:00Z",
+   "kind": "breaker_trip",
+   "provider": "Usenet.farm",
+   "detail": "\u00e9v\u00e9nement 25"
+  }
+ ],
+ "gateway_status": [
+  {
+   "provider": "Usenet.farm",
+   "state": "up",
+   "breaker": "closed",
+   "pool_in_use": 2
+  },
+  {
+   "provider": "Newsgroup Ninja",
+   "state": "down",
+   "breaker": "open",
+   "pool_in_use": 0
+  }
+ ]
+}
