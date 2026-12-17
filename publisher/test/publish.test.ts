@@ -54,7 +54,7 @@ function stubFetch(body: string): () => void {
   return () => { globalThis.fetch = realFetch; };
 }
 
-test("publish: writes rollup + archive, carries economics forward", async () => {
+test("publish: writes status-only snapshot + archive, carries economics forward", async () => {
   const bucket = new FakeBucket();
   // Seed a previous rollup as the nookie publisher would have left.
   bucket.store.set("rollup/latest.json", {
@@ -80,7 +80,14 @@ test("publish: writes rollup + archive, carries economics forward", async () => 
   assert.equal(rollup.economics.Eweka.max_connections, 42); // carried forward
   const eweka = rollup.status.find((s: { name: string }) => s.name === "Eweka");
   assert.equal(eweka.pool_cap, 42);
-  assert.ok(Object.keys(rollup.windows.all.providers).length > 0);
+  // Status-only snapshot: no historical series are written here.
+  assert.deepEqual(Object.keys(rollup).sort(), ["economics", "exported_at", "status"]);
+  assert.equal("windows" in rollup, false);
+  assert.equal("series" in rollup, false);
+  assert.equal("entity_breakdown" in rollup, false);
+  assert.equal("clients" in rollup, false);
+  assert.equal("events" in rollup, false);
+  assert.ok(rollup.status.length > 0);
   const archiveKey = keys.find((k) => k.startsWith("archive/counters-"))!;
   const lines = bucket.store.get(archiveKey)!.text.trim().split("\n");
   assert.ok(lines.length > 0);
@@ -157,8 +164,7 @@ test("publish: AE delta cycles -- seed, deltas, then a negative-delta reseed", a
   assert.equal(stateOf(bucket)["provider-one"].alice["bytes.down"], 1200);
   assert.equal(stateOf(bucket).gateway.alice["auth.fail"], 1);
   const rollup = JSON.parse(bucket.store.get("rollup/latest.json")!.text);
-  assert.equal(rollup.entity_breakdown["provider-one"].alice["requests.hit"], 2);
-  assert.equal(rollup.windows.all.providers["provider-one"].attempts, 3); // legacy, no double count
+  assert.deepEqual(Object.keys(rollup).sort(), ["economics", "exported_at", "status"]); // status-only, no series
 
   // Cycle 2 (counters advanced): only positive deltas become points;
   // indexes=[provider], blobs=[provider, client, metric], doubles=[delta].
@@ -219,7 +225,7 @@ test("publish: AE writes all failing does not fail the R2 publish (and state kee
   assert.ok(bucket.store.has("rollup/latest.json"));
   assert.ok([...bucket.store.keys()].some((k) => k.startsWith("archive/counters-")));
   const rollup = JSON.parse(bucket.store.get("rollup/latest.json")!.text);
-  assert.ok(Object.keys(rollup.windows.all.providers).length > 0);
+  assert.deepEqual(Object.keys(rollup).sort(), ["economics", "exported_at", "status"]);
   // Failures were counted and surfaced in the logs.
   assert.ok(errors.some((e) => e.includes("AE writes degraded")), errors.join("\n"));
   // The failed point did not advance its baseline: next cycle retries it.

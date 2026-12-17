@@ -11,8 +11,13 @@
  *      overwritten by a partial one.
  *   4. Merge the raw counters/events into the per-day archive
  *      objects (archive.ts).
- *   5. Write rollup/latest.json last of the R2 writes, byte-shaped
- *      like the Python output so the Rutter stats page is untouched.
+ *   5. Write rollup/latest.json last of the R2 writes as a
+ *      STATUS-ONLY snapshot ({exported_at, status, economics}): the
+ *      Rutter gateway page is Analytics-Engine-only for every time
+ *      series, table and chart, and reads just live provider status
+ *      from this object. No historical series are written here any
+ *      more; computeRollup still runs so validation and the status
+ *      derivation (pool caps included) are unchanged.
  *   6. Write Analytics Engine DELTA points for the entity counters
  *      (analytics.ts), diffing against the previous cycle's totals
  *      kept in state/last-entity-counters.json, then persist the new
@@ -52,6 +57,18 @@ export interface Env {
 
 const ROLLUP_KEY = "rollup/latest.json";
 
+/** The status-only document written at ROLLUP_KEY: live provider
+ * status for the Rutter gateway page, nothing historical. Economics
+ * ride along so resolveEconomics can keep carrying them forward
+ * from the previous snapshot (pool_cap continuity). */
+export function statusSnapshotFromRollup(rollup: Rec): Rec {
+  return {
+    exported_at: rollup.exported_at,
+    status: rollup.status,
+    economics: rollup.economics,
+  };
+}
+
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -80,11 +97,11 @@ async function resolveEconomics(
     if (prev) {
       const doc: unknown = JSON.parse(await prev.text());
       if (isRec(doc) && isRec(doc.economics) && Object.keys(doc.economics).length > 0) {
-        return { economics: doc.economics as EconomicsMap, source: "previous rollup" };
+        return { economics: doc.economics as EconomicsMap, source: "previous snapshot" };
       }
     }
   } catch (err) {
-    console.error(`publisher: could not read previous rollup for economics: ${String(err)}`);
+    console.error(`publisher: could not read previous snapshot for economics: ${String(err)}`);
   }
   return { economics: {}, source: "none (empty)" };
 }
@@ -122,7 +139,7 @@ export async function publish(env: Env): Promise<void> {
   const plan = planArchive(exportDoc, now);
   const merged = await applyArchivePlan(env.GATEWAY_STATS, plan);
 
-  const body = pythonStringify(rollup);
+  const body = pythonStringify(statusSnapshotFromRollup(rollup));
   await env.GATEWAY_STATS.put(ROLLUP_KEY, body, {
     httpMetadata: { contentType: "application/json" },
   });
@@ -186,7 +203,7 @@ export async function publish(env: Env): Promise<void> {
   const counters = Array.isArray(exportDoc.counters) ? exportDoc.counters.length : 0;
   const events = Array.isArray(exportDoc.events) ? exportDoc.events.length : 0;
   console.log(
-    `publisher: OK ${ROLLUP_KEY} (${body.length} bytes) ` +
+    `publisher: OK ${ROLLUP_KEY} status-only (${body.length} bytes) ` +
     `exported_at=${String(rollup.exported_at)} economics=${eco.source} ` +
     `counters=${counters} events=${events} ` +
     `ae(written=${ae.written}, failed=${ae.failed}, skipped=${ae.skipped}, ${aeInfo}) ` +

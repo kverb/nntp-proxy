@@ -1,0 +1,15 @@
+[Unit]
+Description=NNTP statistics proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nntp-proxy
+Group=nntp-proxy
+ExecStart=/usr/local/bin/nntp-proxy -config /etc/nntp-proxy/config.json
+Restart=on-failure
+StateDirectory=nntp-proxy
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
