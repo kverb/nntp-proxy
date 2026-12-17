@@ -31,7 +31,7 @@ dataset = "nntp_gateway_stats"
 # ({"listeners": [...]}) or an already-whitelisted economics map.
 # Unset, economics are carried forward from the rollup in R2.
 [vars]
-EXPORT_URL = "https://nntp.hallouminati.net:9118/export"
+# EXPORT_URL is set as a Worker secret (wrangler secret put EXPORT_URL), not committed.
 
 [observability]
 enabled = true
