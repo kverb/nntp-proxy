@@ -22,6 +22,8 @@
  * back to DEFAULT_POOL_CAP, exactly like the Python without a config.
  */
 
+import { ENTITY_METRICS, parseEntityRow } from "./entity.ts";
+
 export const AGE_BUCKETS = [
   "0-7d", "8-30d", "31-90d", "91-365d", "366-730d", "gt730d", "unknown",
 ] as const;
@@ -242,9 +244,25 @@ export function computeRollup(exportDoc: unknown, opts: RollupOptions = {}): Rec
     return seriesBuckets.has(key) ? key : null;
   };
 
+  // Entity rows (structured or dot-key) feed only the
+  // provider x client x metric breakdown below: they describe the
+  // same traffic as the legacy totals, so they must never reach the
+  // windows/series/clients aggregation (no double count).
+  const entityAgg = new Map<string, Map<string, Map<string, number>>>();
+
   const counters = Array.isArray(doc.counters) ? doc.counters : [];
   for (const row of counters) {
     if (!isRec(row)) continue;
+    const ent = parseEntityRow(row);
+    if (ent) {
+      if (typeof row.minute !== "string") continue;
+      let byClient = entityAgg.get(ent.provider);
+      if (!byClient) { byClient = new Map(); entityAgg.set(ent.provider, byClient); }
+      let byMetric = byClient.get(ent.client);
+      if (!byMetric) { byMetric = new Map(); byClient.set(ent.client, byMetric); }
+      byMetric.set(ent.metric, (byMetric.get(ent.metric) ?? 0) + ent.value);
+      continue;
+    }
     const counter = row.counter;
     if (typeof counter !== "string") continue;
     const minute = row.minute;
@@ -355,6 +373,31 @@ export function computeRollup(exportDoc: unknown, opts: RollupOptions = {}): Rec
     windowsOut[w] = { providers, clients: wclients };
   }
 
+  // Provider x client x metric breakdown ("all"-window grain):
+  // sorted providers/clients, metrics in declaration order, zero
+  // metrics omitted. Emitted ONLY when the export carried entity
+  // rows, so legacy-only output stays byte-identical to the Python
+  // exporter (golden tests).
+  let entityBreakdown: Record<string, Record<string, Record<string, number>>> | null = null;
+  if (entityAgg.size > 0) {
+    entityBreakdown = {};
+    for (const provider of [...entityAgg.keys()].sort(cmpStr)) {
+      const byClient = entityAgg.get(provider)!;
+      const clientsOut: Record<string, Record<string, number>> = {};
+      for (const client of [...byClient.keys()].sort(cmpStr)) {
+        const byMetric = byClient.get(client)!;
+        const metricsOut: Record<string, number> = {};
+        for (const m of ENTITY_METRICS) {
+          const v = byMetric.get(m) ?? 0;
+          if (v !== 0) metricsOut[m] = v;
+        }
+        if (Object.keys(metricsOut).length > 0) clientsOut[client] = metricsOut;
+      }
+      if (Object.keys(clientsOut).length > 0) entityBreakdown[provider] = clientsOut;
+    }
+    if (Object.keys(entityBreakdown).length === 0) entityBreakdown = null;
+  }
+
   return {
     exported_at: formatTs(now),
     windows: windowsOut,
@@ -362,6 +405,7 @@ export function computeRollup(exportDoc: unknown, opts: RollupOptions = {}): Rec
     status,
     economics,
     events,
+    ...(entityBreakdown ? { entity_breakdown: entityBreakdown } : {}),
     clients: [...clients.values()].sort((a, b) => cmpStr(a.username, b.username)),
   };
 }

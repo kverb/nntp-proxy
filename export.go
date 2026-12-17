@@ -102,12 +102,54 @@ func economicsForExport(listeners []listenerConfig) map[string]exportEconomics {
 	return out
 }
 
+// counterRow is one entry of the export's counters array, in one of two
+// shapes: legacy rows carry the dot-key Counter string; entity rows
+// (stored in the DB as "entity.<provider>.<metric>.<client>") are
+// emitted as structured objects with Counter empty so it is omitted.
 type counterRow struct {
-	Counter string `json:"counter"`
+	Entity  string `json:"entity,omitempty"`
+	Metric  string `json:"metric,omitempty"`
+	Client  string `json:"client,omitempty"`
+	Counter string `json:"counter,omitempty"`
 	Minute  string `json:"minute"`
 	Res     string `json:"res"`
 	Value   int64  `json:"value"`
 }
+
+// entityMetrics are the known entity counter middles. The marker parse
+// (not dot-splitting) survives providers and clients containing dots.
+var entityMetrics = []string{"requests.hit", "requests.miss", "requests.error", "bytes.down", "auth.fail"}
+
+// parseEntityCounter splits "entity.<provider>.<metric>.<client>" on
+// the earliest known ".<metric>." marker. Unrecognized names return
+// ok==false and are exported in the legacy string-key shape.
+func parseEntityCounter(counter string) (entity, metric, client string, ok bool) {
+	rest, found := strings.CutPrefix(counter, "entity.")
+	if !found {
+		return "", "", "", false
+	}
+	bestIdx := -1
+	for _, m := range entityMetrics {
+		if idx := strings.Index(rest, "."+m+"."); idx >= 0 && (bestIdx < 0 || idx < bestIdx) {
+			bestIdx, entity, metric, client = idx, rest[:idx], m, rest[idx+len(m)+2:]
+		}
+	}
+	if bestIdx < 0 || entity == "" || client == "" {
+		return "", "", "", false
+	}
+	return entity, metric, client, true
+}
+
+// exportCounterRow converts a stored counter row for the wire: entity
+// counters become structured objects, everything else keeps the
+// legacy string-key shape.
+func exportCounterRow(c counterRow) counterRow {
+	if entity, metric, client, ok := parseEntityCounter(c.Counter); ok {
+		return counterRow{Entity: entity, Metric: metric, Client: client, Minute: c.Minute, Res: c.Res, Value: c.Value}
+	}
+	return c
+}
+
 type eventRow struct {
 	RowID    int64  `json:"rowid"`
 	TS       string `json:"ts"`
@@ -210,7 +252,7 @@ func (s *exportServer) handleExport(w http.ResponseWriter, r *http.Request) {
 			log.Printf("export counters scan: %v", err)
 			return
 		}
-		counters = append(counters, c)
+		counters = append(counters, exportCounterRow(c))
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()

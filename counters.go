@@ -103,8 +103,9 @@ func ageBucket(a attempt) string {
 // the client as the final segment so future consumers can split on the
 // known ".requests.<result>." / ".bytes.down." / ".auth.fail." markers even
 // when provider names contain dots or spaces. The "entity." prefix (not
-// "usenet.") keeps the current publisher, which only parses "usenet.",
-// ignoring these rows until it is updated.
+// "usenet.") keeps these out of the legacy usenet.* totals. Storage
+// keeps the dot-key form; the export document re-emits these rows as
+// structured objects (see parseEntityCounter in export.go).
 const gatewayEntity = "gateway"
 
 func entityCounter(provider, middle, client string) string {

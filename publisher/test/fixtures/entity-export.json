@@ -1,0 +1,23 @@
+{
+  "gateway_id": "entity-gw",
+  "exported_at": "2026-12-16T12:00:00Z",
+  "counters": [
+    {"counter": "usenet.provider-one.attempts", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 3},
+    {"counter": "usenet.provider-one.hits", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 2},
+    {"counter": "usenet.provider-one.misses", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 1},
+    {"counter": "usenet.provider-one.bytes", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 1200},
+    {"counter": "usenet.client.alice.attempts", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 3},
+    {"counter": "usenet.client.alice.hits", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 2},
+    {"counter": "usenet.client.alice.bytes", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 1200},
+    {"entity": "provider-one", "metric": "requests.hit", "client": "alice", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 2},
+    {"entity": "provider-one", "metric": "requests.miss", "client": "alice", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 1},
+    {"entity": "provider-one", "metric": "bytes.down", "client": "alice", "minute": "2026-12-16T11:58:00Z", "res": "m", "value": 1200},
+    {"entity": "provider-one", "metric": "requests.error", "client": "bob.smith", "minute": "2026-12-16T11:59:00Z", "res": "m", "value": 1},
+    {"entity": "gateway", "metric": "auth.fail", "client": "alice", "minute": "2026-12-16T11:59:00Z", "res": "m", "value": 1}
+  ],
+  "events": [],
+  "gateway_status": [
+    {"provider": "provider-one", "state": "ok", "breaker": "closed", "pool_in_use": 1}
+  ],
+  "economics": {}
+}

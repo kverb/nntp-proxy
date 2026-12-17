@@ -116,7 +116,19 @@ test("publish: fetch throwing writes nothing", async () => {
   assert.equal(bucket.store.size, 0);
 });
 
-test("publish: writes one AE point per provider alongside the R2 rollup", async () => {
+const entityDoc = () => JSON.parse(readFileSync(join(here, "fixtures", "entity-export.json"), "utf8"));
+type AnyRow = Record<string, unknown>;
+/** Overwrite one entity series' (cumulative) value in a fixture copy. */
+function setEntityValue(docObj: AnyRow, entity: string, metric: string, client: string, value: number): void {
+  for (const r of docObj.counters as AnyRow[]) {
+    if (r.entity === entity && r.metric === metric && r.client === client) r.value = value;
+  }
+}
+const STATE_KEY = "state/last-entity-counters.json";
+const stateOf = (bucket: FakeBucket) =>
+  JSON.parse(bucket.store.get(STATE_KEY)!.text).counters;
+
+test("publish: legacy-only export writes no AE points and no state", async () => {
   const bucket = new FakeBucket();
   const dataset = new FakeDataset();
   const restore = stubFetch(live);
@@ -125,30 +137,75 @@ test("publish: writes one AE point per provider alongside the R2 rollup", async 
   } finally {
     restore();
   }
-  const rollup = JSON.parse(bucket.store.get("rollup/latest.json")!.text);
-  const providers = rollup.windows.all.providers;
-  assert.equal(dataset.points.length, Object.keys(providers).length);
-  assert.deepEqual(
-    dataset.points.map((p) => p.blobs?.[0]),
-    Object.keys(providers).sort(),
-  );
-  for (const p of dataset.points) {
-    const name = p.blobs![0] as string;
-    assert.deepEqual(p.indexes, [name]);
-    assert.deepEqual(p.blobs, [name, "nntp-proxy-ord", ""]); // provider, gateway, client
-    const s = providers[name];
-    assert.deepEqual(p.doubles, [
-      s.attempts, s.hits, s.misses, s.errors, s.bytes,
-      s.sole_source, s.rescue_attempts, s.rescue_hits,
-    ]);
-  }
+  assert.equal(dataset.points.length, 0);
+  assert.equal(bucket.store.has(STATE_KEY), false);
+  assert.ok(bucket.store.has("rollup/latest.json"));
 });
 
-test("publish: AE writes all failing does not fail the R2 publish", async () => {
+test("publish: AE delta cycles -- seed, deltas, then a negative-delta reseed", async () => {
   const bucket = new FakeBucket();
   const dataset = new FakeDataset();
+  const publishDoc = async (docObj: AnyRow) => {
+    const restore = stubFetch(JSON.stringify(docObj));
+    try { await publish(makeEnv(bucket, dataset)); } finally { restore(); }
+  };
+
+  // Cycle 1 (no state): NO points, state seeded with the cumulative totals.
+  await publishDoc(entityDoc());
+  assert.equal(dataset.points.length, 0);
+  assert.equal(stateOf(bucket)["provider-one"].alice["requests.hit"], 2);
+  assert.equal(stateOf(bucket)["provider-one"].alice["bytes.down"], 1200);
+  assert.equal(stateOf(bucket).gateway.alice["auth.fail"], 1);
+  const rollup = JSON.parse(bucket.store.get("rollup/latest.json")!.text);
+  assert.equal(rollup.entity_breakdown["provider-one"].alice["requests.hit"], 2);
+  assert.equal(rollup.windows.all.providers["provider-one"].attempts, 3); // legacy, no double count
+
+  // Cycle 2 (counters advanced): only positive deltas become points;
+  // indexes=[provider], blobs=[provider, client, metric], doubles=[delta].
+  const doc2 = entityDoc();
+  setEntityValue(doc2, "provider-one", "requests.hit", "alice", 5);   // +3
+  setEntityValue(doc2, "provider-one", "bytes.down", "alice", 2000);  // +800
+  setEntityValue(doc2, "gateway", "auth.fail", "alice", 3);           // +2
+  doc2.exported_at = "2026-12-16T12:05:00Z";
+  await publishDoc(doc2);
+  const got = dataset.points.map((p) => [p.indexes, p.blobs, p.doubles]);
+  assert.deepEqual(got, [
+    [["gateway"], ["gateway", "alice", "auth.fail"], [2]],
+    [["provider-one"], ["provider-one", "alice", "requests.hit"], [3]],
+    [["provider-one"], ["provider-one", "alice", "bytes.down"], [800]],
+  ]);
+  assert.equal(stateOf(bucket)["provider-one"].alice["requests.hit"], 5);
+  assert.equal(stateOf(bucket)["provider-one"].alice["requests.miss"], 1);
+
+  // Cycle 3 (requests.hit reset downward): that series emits nothing
+  // and is reseeded; the rest still delta normally.
+  dataset.points = [];
+  const doc3 = entityDoc();
+  setEntityValue(doc3, "provider-one", "requests.hit", "alice", 1);   // 5 -> 1: skip + reseed
+  setEntityValue(doc3, "provider-one", "bytes.down", "alice", 2500);  // +500
+  setEntityValue(doc3, "gateway", "auth.fail", "alice", 4);           // +1
+  doc3.exported_at = "2026-12-16T12:10:00Z";
+  await publishDoc(doc3);
+  assert.deepEqual(dataset.points.map((p) => [p.blobs, p.doubles]), [
+    [["gateway", "alice", "auth.fail"], [1]],
+    [["provider-one", "alice", "bytes.down"], [500]],
+  ]);
+  assert.equal(stateOf(bucket)["provider-one"].alice["requests.hit"], 1); // reseeded
+});
+
+test("publish: AE writes all failing does not fail the R2 publish (and state keeps the retry baseline)", async () => {
+  const bucket = new FakeBucket();
+  const dataset = new FakeDataset();
+  // Cycle 1 seeds state with a working dataset; cycle 2 bumps values
+  // but every AE write throws.
+  const restore1 = stubFetch(JSON.stringify(entityDoc()));
+  try { await publish(makeEnv(bucket, dataset)); } finally { restore1(); }
+  assert.equal(stateOf(bucket)["provider-one"].alice["requests.hit"], 2);
   dataset.failAll = true;
-  const restore = stubFetch(live);
+  const doc2 = entityDoc();
+  setEntityValue(doc2, "provider-one", "requests.hit", "alice", 9);
+  doc2.exported_at = "2026-12-16T12:05:00Z";
+  const restore = stubFetch(JSON.stringify(doc2));
   const realError = console.error;
   const errors: string[] = [];
   console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")); };
@@ -165,6 +222,8 @@ test("publish: AE writes all failing does not fail the R2 publish", async () => 
   assert.ok(Object.keys(rollup.windows.all.providers).length > 0);
   // Failures were counted and surfaced in the logs.
   assert.ok(errors.some((e) => e.includes("AE writes degraded")), errors.join("\n"));
+  // The failed point did not advance its baseline: next cycle retries it.
+  assert.equal(stateOf(bucket)["provider-one"].alice["requests.hit"], 2);
 });
 
 test("publish: failed fetch writes no AE points either", async () => {

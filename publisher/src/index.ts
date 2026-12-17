@@ -13,11 +13,13 @@
  *      objects (archive.ts).
  *   5. Write rollup/latest.json last of the R2 writes, byte-shaped
  *      like the Python output so the Rutter stats page is untouched.
- *   6. Write one Analytics Engine point per provider for the cycle
- *      (analytics.ts). AE is the hot query layer in front of the
- *      permanent R2 archive and never replaces it; AE failures are
- *      caught and counted and cannot fail the R2 publish, which
- *      has already completed by the time AE is touched.
+ *   6. Write Analytics Engine DELTA points for the entity counters
+ *      (analytics.ts), diffing against the previous cycle's totals
+ *      kept in state/last-entity-counters.json, then persist the new
+ *      state. AE is the hot query layer in front of the permanent
+ *      R2 archive and never replaces it; AE failures are caught and
+ *      counted and cannot fail the R2 publish, which has already
+ *      completed by the time AE is touched.
  *
  * Economics: the export document carries none; the Python took them
  * from the gateway config on nookie. The Worker resolves them in
@@ -32,7 +34,11 @@ import {
   type EconomicsMap,
 } from "./rollup.ts";
 import { applyArchivePlan, planArchive } from "./archive.ts";
-import { buildAnalyticsPoints, writeAnalyticsPoints } from "./analytics.ts";
+import {
+  STATE_KEY, applyWriteOutcome, computeEntityDeltas, parseEntityState,
+  serializeEntityCounters, writeAnalyticsPoints,
+} from "./analytics.ts";
+import { extractEntityTotals } from "./entity.ts";
 
 export interface Env {
   GATEWAY_STATS: R2Bucket;
@@ -121,18 +127,55 @@ export async function publish(env: Env): Promise<void> {
     httpMetadata: { contentType: "application/json" },
   });
 
-  // Analytics Engine, strictly after every R2 write: failures are
-  // counted and logged by writeAnalyticsPoints (never thrown), and
-  // even a failure to build the points must not fail this publish.
-  let ae: { written: number; failed: number; skipped: number };
+  // Analytics Engine DELTA points, strictly after every R2
+  // rollup/archive write: failures are counted and logged (never
+  // thrown), and even a failure to compute the deltas or persist
+  // the delta state must not fail this publish. The state object
+  // holds the previous cycle's cumulative entity counters; see
+  // analytics.ts for the cycle rules. Series whose point did not
+  // land keep their previous baseline (applyWriteOutcome), so a
+  // failed cycle retries its deltas instead of losing them.
+  let ae: { written: number; failed: number; skipped: number } = { written: 0, failed: 0, skipped: 0 };
+  let aeInfo = "seeded=false, reseeded=0, firstSeen=0, state=not-written";
   try {
-    ae = writeAnalyticsPoints(
-      env.GATEWAY_ANALYTICS,
-      buildAnalyticsPoints(exportDoc, rollup),
-    );
+    const totals = extractEntityTotals(exportDoc);
+    if (totals.size === 0) {
+      // Legacy-only export: nothing to delta, and leave any existing
+      // baseline untouched rather than wiping it.
+      aeInfo = "no entity rows (state untouched)";
+    } else {
+      let previous: Map<string, number> | null = null;
+      try {
+        const stateObj = await env.GATEWAY_STATS.get(STATE_KEY);
+        previous = parseEntityState(stateObj ? await stateObj.text() : null);
+      } catch (err) {
+        console.error(`publisher: AE state read failed (seeding this cycle): ${String(err)}`);
+        previous = null;
+      }
+      const plan = computeEntityDeltas(totals, previous);
+      const result = writeAnalyticsPoints(env.GATEWAY_ANALYTICS, plan.points);
+      ae = result;
+      const nextCounters = applyWriteOutcome(plan, result);
+      let stateWritten = false;
+      try {
+        await env.GATEWAY_STATS.put(
+          STATE_KEY,
+          serializeEntityCounters(nextCounters, String(rollup.exported_at)),
+          { httpMetadata: { contentType: "application/json" } },
+        );
+        stateWritten = true;
+      } catch (err) {
+        // Points that landed will be re-emitted next cycle against
+        // the stale baseline; surface it loudly rather than hide it.
+        console.error(`publisher: AE state write failed: ${String(err)}`);
+      }
+      aeInfo =
+        `seeded=${plan.seeded}, reseeded=${plan.reseeded.length}` +
+        (plan.reseeded.length ? ` [${plan.reseeded.join(", ")}]` : "") +
+        `, firstSeen=${plan.firstSeen}, state=${stateWritten ? "written" : "FAILED"}`;
+    }
   } catch (err) {
     console.error(`publisher: AE write failed: ${String(err)}`);
-    ae = { written: 0, failed: 0, skipped: 0 };
   }
   if (ae.failed > 0) {
     console.error(
@@ -146,7 +189,7 @@ export async function publish(env: Env): Promise<void> {
     `publisher: OK ${ROLLUP_KEY} (${body.length} bytes) ` +
     `exported_at=${String(rollup.exported_at)} economics=${eco.source} ` +
     `counters=${counters} events=${events} ` +
-    `ae(written=${ae.written}, failed=${ae.failed}, skipped=${ae.skipped}) ` +
+    `ae(written=${ae.written}, failed=${ae.failed}, skipped=${ae.skipped}, ${aeInfo}) ` +
     `archive=[${merged.map((m) => `${m.key}:${m.total}`).join(", ")}] ` +
     `skipped(oldCounters=${plan.skippedCountersOld}, badMinute=${plan.skippedCountersBadMinute}, ` +
     `oldEvents=${plan.skippedEventsOld}, noRowid=${plan.skippedEventsNoRowid}, ` +

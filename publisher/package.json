@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Cloudflare Worker that publishes the NNTP gateway stats rollup and raw archive to R2 on a 5-minute cron.",
   "scripts": {
-    "test": "node --test test/golden.test.ts test/archive.test.ts test/publish.test.ts test/analytics.test.ts",
+    "test": "node --test test/golden.test.ts test/archive.test.ts test/publish.test.ts test/analytics.test.ts test/entity.test.ts",
     "typecheck": "tsc --noEmit",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"

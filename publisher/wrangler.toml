@@ -15,9 +15,11 @@ binding = "GATEWAY_STATS"
 bucket_name = "nntp-proxy-stats"
 
 # Analytics Engine: hot ~3-month query layer in front of the R2
-# archive (one point per provider per publish cycle, see
-# src/analytics.ts). Never replaces the archive; write failures
-# are caught and counted in the publish log.
+# archive (DELTA points per provider x client x metric per publish
+# cycle, state in state/last-entity-counters.json, see
+# src/analytics.ts; pre-cutover snapshot points are abandoned in
+# place -- query post-cutover data only). Never replaces the
+# archive; write failures are caught and counted in the publish log.
 [[analytics_engine_datasets]]
 binding = "GATEWAY_ANALYTICS"
 dataset = "nntp_gateway_stats"

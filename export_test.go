@@ -149,20 +149,61 @@ func TestExportEconomicsAndEntityCounters(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]int64{}
+	// Entity rows are structured objects on the wire; legacy rows keep
+	// the string-key shape in the same array.
+	type entKey struct{ entity, metric, client string }
+	entSeen := map[entKey]int64{}
+	legacySeen := map[string]int64{}
 	for _, c := range doc.Counters {
-		seen[c.Counter] += c.Value
+		if c.Entity != "" {
+			if c.Counter != "" || c.Metric == "" || c.Client == "" || c.Minute == "" || c.Res != "m" {
+				t.Fatalf("malformed entity row: %+v", c)
+			}
+			entSeen[entKey{c.Entity, c.Metric, c.Client}] += c.Value
+		} else {
+			legacySeen[c.Counter] += c.Value
+		}
 	}
-	for k, v := range map[string]int64{
-		"entity.provider-one.requests.hit.alice":   1,
-		"entity.provider-one.requests.miss.alice":  1,
-		"entity.provider-one.requests.error.alice": 1,
-		"entity.provider-one.bytes.down.alice":     12345,
-		"entity.gateway.auth.fail.alice":           1,
-		"usenet.client.alice.attempts":             45, // 42 existing plus three new attempts
+	for k, v := range map[entKey]int64{
+		{"provider-one", "requests.hit", "alice"}:   1,
+		{"provider-one", "requests.miss", "alice"}:  1,
+		{"provider-one", "requests.error", "alice"}: 1,
+		{"provider-one", "bytes.down", "alice"}:     12345,
+		{"gateway", "auth.fail", "alice"}:           1,
 	} {
-		if seen[k] != v {
-			t.Fatalf("counters[%q]=%d want %d", k, seen[k], v)
+		if entSeen[k] != v {
+			t.Fatalf("entity counters[%+v]=%d want %d", k, entSeen[k], v)
+		}
+	}
+	if legacySeen["usenet.client.alice.attempts"] != 45 { // 42 existing plus three new attempts
+		t.Fatalf("legacy attempts=%d want 45", legacySeen["usenet.client.alice.attempts"])
+	}
+	// Raw JSON: entity rows have no "counter" key; legacy rows have no
+	// structured keys.
+	var rawDoc struct {
+		Counters []map[string]json.RawMessage `json:"counters"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rawDoc); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rawDoc.Counters {
+		_, hasEntity := row["entity"]
+		_, hasCounter := row["counter"]
+		if hasEntity == hasCounter {
+			t.Fatalf("row must be exactly one shape: %v", row)
+		}
+		if hasEntity {
+			for _, f := range []string{"metric", "client", "minute", "res", "value"} {
+				if _, ok := row[f]; !ok {
+					t.Fatalf("entity row missing %q: %v", f, row)
+				}
+			}
+		} else {
+			for _, f := range []string{"entity", "metric", "client"} {
+				if _, ok := row[f]; ok {
+					t.Fatalf("legacy row has %q: %v", f, row)
+				}
+			}
 		}
 	}
 	eco, ok := doc.Economics["provider-one"]
@@ -181,6 +222,39 @@ func TestExportEconomicsAndEntityCounters(t *testing.T) {
 		if !strings.Contains(body, f) {
 			t.Fatalf("economics JSON missing field %s", f)
 		}
+	}
+}
+
+func TestParseEntityCounter(t *testing.T) {
+	for _, tc := range []struct {
+		in                     string
+		entity, metric, client string
+		ok                     bool
+	}{
+		{"entity.provider-one.requests.hit.alice", "provider-one", "requests.hit", "alice", true},
+		{"entity.provider-one.requests.miss.alice", "provider-one", "requests.miss", "alice", true},
+		{"entity.provider-one.requests.error.alice", "provider-one", "requests.error", "alice", true},
+		{"entity.provider-one.bytes.down.alice", "provider-one", "bytes.down", "alice", true},
+		{"entity.gateway.auth.fail.alice", "gateway", "auth.fail", "alice", true},
+		// Dotted provider and dotted client both survive the marker parse.
+		{"entity.prov.one.requests.hit.bob.smith", "prov.one", "requests.hit", "bob.smith", true},
+		{"entity.Usenet.farm.bytes.down.bob.smith", "Usenet.farm", "bytes.down", "bob.smith", true},
+		{"entity.Newsgroup Ninja.requests.hit.alice", "Newsgroup Ninja", "requests.hit", "alice", true},
+		{"usenet.provider-one.attempts", "", "", "", false},
+		{"entity.provider-one.requests.alice", "", "", "", false}, // unknown metric
+		{"entity.provider-one.requests.hit.", "", "", "", false},  // empty client
+		{"entity..requests.hit.alice", "", "", "", false},         // empty provider
+		{"entity.provider-one", "", "", "", false},
+	} {
+		e, m, c, ok := parseEntityCounter(tc.in)
+		if ok != tc.ok || e != tc.entity || m != tc.metric || c != tc.client {
+			t.Errorf("parseEntityCounter(%q) = %q,%q,%q,%v want %q,%q,%q,%v", tc.in, e, m, c, ok, tc.entity, tc.metric, tc.client, tc.ok)
+		}
+	}
+	// Unrecognized entity counters keep the legacy shape on the wire.
+	row := exportCounterRow(counterRow{Counter: "entity.p.requests.alice", Minute: "2026-01-01T00:00:00Z", Res: "m", Value: 1})
+	if row.Counter == "" || row.Entity != "" {
+		t.Fatalf("unrecognized entity counter not preserved: %+v", row)
 	}
 }
 
