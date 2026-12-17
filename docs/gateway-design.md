@@ -1,4 +1,4 @@
-# NNTP Gateway — single-origin client design (Ken's direction, 2026-11-30)
+# NNTP Gateway — single-origin client design (Direction, 2026-11-30)
 
 ## The change
 
@@ -9,7 +9,7 @@ The proxy observes; the client orchestrates.
 
 The gateway inverts that. Clients configure exactly ONE server:
 
-- host: the gateway (hallouminati), one port, TLS as today
+- host: the gateway (the gateway host), one port, TLS as today
 - credentials: the client's own username/password (AUTHINFO), registered
   in the gateway's config on the proxy host
 
@@ -47,20 +47,20 @@ limits, tiers) in that same config file, and orchestrates upstreams itself.
 - The gateway listens on a NEW port (9119) alongside the existing 910x
   per-provider ports, which keep working unchanged as fallback.
 - Proof order: Muse's probe client exercises the gateway end-to-end first
-  (auth, hit, miss-then-rescue, block-last ordering). Only then does Ken
+  (auth, hit, miss-then-rescue, block-last ordering). Only then does the operator
   repoint NZBGet to the single gateway entry, at his own pace, same as the
   910x migration.
 - NZBGet's seven entries collapse to one (the old entries can be disabled,
   not deleted, until the gateway has carried real traffic for a few days).
 
-## Open choices for Ken
+## Open choices for the operator
 
 - Client auth: AUTHINFO username/password (recommended) vs dedicated port
   per client. AUTHINFO travels with the client and keys stats per client;
   ports are simpler but sprawl and identify by source, not identity.
 - Policy v1 scope: age-aware ordering + block-last + circuit breaking is
   the proposed first cut; anything smarter waits for gateway-era stats.
-## Article caching in Cloudflare (added by Ken 2026-11-30 — the v3 kicker)
+## Article caching in Cloudflare (2026-11-30 — the v3 kicker)
 
 Articles are immutable and content-addressed by message-id, which makes them
 natural cache objects. The gateway becomes read-through / write-through:
@@ -89,7 +89,7 @@ natural cache objects. The gateway becomes read-through / write-through:
   client fetching the same release never touches a provider for articles
   already in the spool — and an article in the spool is immune to provider
   retention loss entirely.
-## Provider economics (Ken, 2026-11-30 — v2 captures, v3 optimizes)
+## Provider economics (the operator, 2026-11-30 — v2 captures, v3 optimizes)
 
 - v2 (now): the proxy config gains a per-provider `economics` schema —
   account type (unlimited vs block), price/term/renewal date, block total +
@@ -104,12 +104,12 @@ natural cache objects. The gateway becomes read-through / write-through:
   for rescue duty plus the spool, potentially retiring some unlimited subs.
   The economics schema + counters are what make that decision measurable
   instead of vibes.
-## Failure notification + response (Ken, 2026-11-30)
+## Failure notification + response (the operator, 2026-11-30)
 
 The gateway records structured events in its own DB (breaker trip/recover,
 auth failure, pool saturation, block-low) and exposes a status read (provider
 states, breaker states, pool use). Alerting consumes that — it does not live
-in the gateway. Delivery follows the Rutter watchdog pattern Ken set
+in the gateway. Delivery follows the Rutter watchdog pattern the operator set
 2026-11-20: a watchdog check polls the events, change-only, silent when
 healthy, delivered in the Rutter chat with diagnosis context attached —
 never the household Signal group.
@@ -126,12 +126,12 @@ Action taxonomy — the alert names the class and whose move it is:
   gateway routes around it; the breaker half-opens on cooldown and
   self-recovers. Escalate only if still down after ~6h -> provider support
   ticket or drop them at renewal (the counters carry the evidence).
-- Auth failure (481): KEN's move — account expired, password changed, or
+- Auth failure (481): The operator's move — account expired, password changed, or
   sub lapsed. The alert says which provider and when it started failing.
-- All providers failing together: MUSE's move — hallouminati egress /
+- All providers failing together: The gateway's move — the gateway host egress /
   local network; diagnose the host, not the providers.
 - Connection-limit saturation: gateway tuning (pool size) — Muse's move,
   with the numbers attached.
-- Block low/exhausted: KEN's move only if the rescue stats justify a
+- Block low/exhausted: The operator's move only if the rescue stats justify a
   refill; the alert carries the measured rescue rate so the decision is
   priced, not guessed.

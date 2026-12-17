@@ -34,7 +34,7 @@ a good rollup is never overwritten by a partial one.
 | `GATEWAY_STATS` | R2 bucket | `nntp-proxy-stats` (same binding name Rutter reads) |
 | `GATEWAY_ANALYTICS` | Analytics Engine dataset | `nntp_gateway_stats` (schema in `src/analytics.ts`) |
 | `GATEWAY_EXPORT_TOKEN` | secret | gateway export bearer token |
-| `EXPORT_URL` | var | `https://nntp.hallouminati.net:9118/export` |
+| `EXPORT_URL` | var | `https://gateway.example.com:9118/export` |
 | `ECONOMICS_JSON` | var (optional) | gateway config or economics map, see below |
 
 ## Economics (important)
