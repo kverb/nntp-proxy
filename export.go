@@ -25,6 +25,81 @@ type exportServer struct {
 	started       time.Time
 	listenerCount int
 	now           func() time.Time
+	economics     map[string]exportEconomics
+}
+
+// exportEconomics is the whitelisted per-provider economics entry in the
+// export document. Field names/order mirror ECO_FIELDS in
+// scripts/export-rollup.py / publisher/src/rollup.ts so a future
+// publisher can consume doc.economics in place of a config file.
+// Pointer fields preserve the Python shape: absent values are null,
+// never a fabricated zero. Credentials/upstream are never included.
+type exportEconomics struct {
+	Type                   *string `json:"type"`
+	Backbone               *string `json:"backbone"`
+	MaxConnections         *int64  `json:"max_connections"`
+	PriceCents             *int64  `json:"price_cents"`
+	Currency               *string `json:"currency"`
+	TermMonths             *int64  `json:"term_months"`
+	RenewsAt               *string `json:"renews_at"`
+	BlockTotalBytes        *int64  `json:"block_total_bytes"`
+	BlockUsedBaselineBytes *int64  `json:"block_used_baseline_bytes"`
+	BlockStartedAt         *string `json:"block_started_at"`
+}
+
+const defaultPoolCap = 10
+
+// economicsForExport builds the export economics map from the gateway's
+// own parsed config: one entry per configured listener (provider),
+// whitelisted fields only. As in the publisher's derivation,
+// max_connections falls back to defaultPoolCap when unset/zero.
+func economicsForExport(listeners []listenerConfig) map[string]exportEconomics {
+	str := func(v string) *string {
+		if v == "" {
+			return nil
+		}
+		return &v
+	}
+	num := func(v int64) *int64 {
+		if v == 0 {
+			return nil
+		}
+		return &v
+	}
+	out := make(map[string]exportEconomics, len(listeners))
+	for _, l := range listeners {
+		if l.Name == "" {
+			continue
+		}
+		var entry exportEconomics
+		if e := l.Economics; e != nil {
+			entry = exportEconomics{
+				Type:            str(e.Type),
+				Backbone:        str(e.Backbone),
+				PriceCents:      num(e.PriceCents),
+				Currency:        str(e.Currency),
+				TermMonths:      num(int64(e.TermMonths)),
+				RenewsAt:        str(e.RenewsAt),
+				BlockTotalBytes: num(e.BlockTotalBytes),
+
+				BlockStartedAt: str(e.BlockStartedAt),
+			}
+			if e.baselineSet || e.BlockUsedBaselineBytes != 0 {
+				baseline := e.BlockUsedBaselineBytes
+				entry.BlockUsedBaselineBytes = &baseline
+			}
+			if e.MaxConnections > 0 {
+				mc := int64(e.MaxConnections)
+				entry.MaxConnections = &mc
+			}
+		}
+		if entry.MaxConnections == nil {
+			mc := int64(defaultPoolCap)
+			entry.MaxConnections = &mc
+		}
+		out[l.Name] = entry
+	}
+	return out
 }
 
 type counterRow struct {
@@ -52,6 +127,10 @@ type exportDoc struct {
 	Counters      []counterRow       `json:"counters"`
 	Events        []eventRow         `json:"events"`
 	GatewayStatus []gatewayStatusRow `json:"gateway_status"`
+	// Economics is additive: providers keyed by name, whitelisted cost
+	// fields from the gateway config (see exportEconomics). Existing
+	// consumers that ignore unknown fields are unaffected.
+	Economics map[string]exportEconomics `json:"economics"`
 }
 
 func openReadOnlyDB(path string) (*sql.DB, error) {
@@ -68,7 +147,14 @@ func openReadOnlyDB(path string) (*sql.DB, error) {
 }
 
 func newExportServer(db *sql.DB, token string, listenerCount int) *exportServer {
-	return &exportServer{db: db, token: token, started: time.Now(), listenerCount: listenerCount, now: time.Now}
+	return newExportServerWithEconomics(db, token, listenerCount, nil)
+}
+
+func newExportServerWithEconomics(db *sql.DB, token string, listenerCount int, economics map[string]exportEconomics) *exportServer {
+	if economics == nil {
+		economics = map[string]exportEconomics{}
+	}
+	return &exportServer{db: db, token: token, started: time.Now(), listenerCount: listenerCount, now: time.Now, economics: economics}
 }
 
 func (s *exportServer) handler() http.Handler {
@@ -180,10 +266,15 @@ func (s *exportServer) handleExport(w http.ResponseWriter, r *http.Request) {
 	srows.Close()
 
 	host, _ := os.Hostname()
+	economics := s.economics
+	if economics == nil {
+		economics = map[string]exportEconomics{}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(exportDoc{
 		GatewayID: host, ExportedAt: now.Format(time.RFC3339),
 		Counters: counters, Events: events, GatewayStatus: status,
+		Economics: economics,
 	})
 }
 
@@ -318,7 +409,7 @@ func startExportListener(c config, cert tls.Certificate, listenerCount int) (*ht
 		log.Printf("export listener disabled: read-only db open failed: %v", err)
 		return nil, nil
 	}
-	es := newExportServer(roDB, c.Export.Token, listenerCount)
+	es := newExportServerWithEconomics(roDB, c.Export.Token, listenerCount, economicsForExport(c.Listeners))
 	srv := &http.Server{
 		Addr:              listen,
 		Handler:           es.handler(),

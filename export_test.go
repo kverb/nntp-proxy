@@ -108,6 +108,82 @@ func TestExportShape(t *testing.T) {
 	}
 }
 
+func TestExportEconomicsAndEntityCounters(t *testing.T) {
+	s := setupExportTest(t)
+	engine := newCounterEngine(s.db, 0)
+	defer engine.close()
+	for _, result := range []string{"hit", "miss", "error"} {
+		a := attempt{TS: time.Now(), Provider: "provider-one", Client: "alice", Result: result}
+		if result == "hit" {
+			a.Bytes = 12345
+		}
+		engine.record(a)
+	}
+	engine.recordAuthFail("alice")
+	if err := engine.flush(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.economics = economicsForExport([]listenerConfig{
+		{Name: "provider-one", Username: "must-not-leak", Password: "must-not-leak", Upstream: "news.example.invalid:563",
+			Economics: &economicsConfig{Type: "block", PriceCents: 5000, Currency: "USD", BlockTotalBytes: 1000, BlockStartedAt: "2026-11-01", MaxConnections: 20, Backbone: "example"}},
+		{Name: "provider-two"}, // no economics: nulls + default pool cap
+	})
+	rec := doReq(t, s, "/export", testExportToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, "must-not-leak") || strings.Contains(body, "news.example.invalid") || strings.Contains(body, "username") || strings.Contains(body, "password") {
+		t.Fatalf("export leaked non-economics config: %s", body)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"gateway_id", "exported_at", "counters", "events", "gateway_status", "economics"} {
+		if _, ok := raw[key]; !ok {
+			t.Fatalf("export missing key %q", key)
+		}
+	}
+	var doc exportDoc
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int64{}
+	for _, c := range doc.Counters {
+		seen[c.Counter] += c.Value
+	}
+	for k, v := range map[string]int64{
+		"entity.provider-one.requests.hit.alice":   1,
+		"entity.provider-one.requests.miss.alice":  1,
+		"entity.provider-one.requests.error.alice": 1,
+		"entity.provider-one.bytes.down.alice":     12345,
+		"entity.gateway.auth.fail.alice":           1,
+		"usenet.client.alice.attempts":             45, // 42 existing plus three new attempts
+	} {
+		if seen[k] != v {
+			t.Fatalf("counters[%q]=%d want %d", k, seen[k], v)
+		}
+	}
+	eco, ok := doc.Economics["provider-one"]
+	if !ok || eco.Type == nil || *eco.Type != "block" || eco.PriceCents == nil || *eco.PriceCents != 5000 ||
+		eco.Currency == nil || *eco.Currency != "USD" || eco.BlockTotalBytes == nil || *eco.BlockTotalBytes != 1000 ||
+		eco.MaxConnections == nil || *eco.MaxConnections != 20 || eco.Backbone == nil || *eco.Backbone != "example" ||
+		eco.RenewsAt != nil || eco.TermMonths != nil {
+		t.Fatalf("provider-one economics: %+v", eco)
+	}
+	eco2, ok := doc.Economics["provider-two"]
+	if !ok || eco2.Type != nil || eco2.MaxConnections == nil || *eco2.MaxConnections != defaultPoolCap {
+		t.Fatalf("provider-two economics (nulls + default cap): %+v", eco2)
+	}
+	// Raw JSON field names/order surface: all ten whitelisted names present.
+	for _, f := range []string{`"type"`, `"backbone"`, `"max_connections"`, `"price_cents"`, `"currency"`, `"term_months"`, `"renews_at"`, `"block_total_bytes"`, `"block_used_baseline_bytes"`, `"block_started_at"`} {
+		if !strings.Contains(body, f) {
+			t.Fatalf("economics JSON missing field %s", f)
+		}
+	}
+}
+
 func TestMetricsContainsKnownCounter(t *testing.T) {
 	s := setupExportTest(t)
 	rec := doReq(t, s, "/metrics", testExportToken)
@@ -146,5 +222,20 @@ func TestExportDisabledWithoutToken(t *testing.T) {
 	srv, db := startExportListener(config{}, tls.Certificate{}, 1)
 	if srv != nil || db != nil {
 		t.Fatal("expected no listener without token")
+	}
+}
+
+func TestExportConfiguredZeroBaseline(t *testing.T) {
+	var cfg config
+	if err := json.Unmarshal([]byte(`{"listeners":[
+        {"name":"new","economics":{"type":"block","block_used_baseline_bytes":0,"price_cents":100}},
+        {"name":"unset","economics":{"type":"block"}}
+    ]}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	entries := economicsForExport(cfg.Listeners)
+	e := entries["new"]
+	if e.BlockUsedBaselineBytes == nil || *e.BlockUsedBaselineBytes != 0 || e.PriceCents == nil || *e.PriceCents != 100 || entries["unset"].BlockUsedBaselineBytes != nil {
+		t.Fatal("configured zero baseline should survive config decoding and export")
 	}
 }

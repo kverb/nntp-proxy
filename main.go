@@ -31,6 +31,7 @@ type listenerConfig struct {
 	Economics *economicsConfig `json:"economics"`
 }
 type economicsConfig struct {
+	baselineSet            bool
 	Type                   string `json:"type"`
 	PriceCents             int64  `json:"price_cents"`
 	Currency               string `json:"currency"`
@@ -42,6 +43,26 @@ type economicsConfig struct {
 	MaxConnections         int    `json:"max_connections"`
 	Backbone               string `json:"backbone"`
 }
+
+// A block can start with exactly zero bytes used. Keep that distinct
+// from an unspecified baseline in the export while accounting uses int64.
+func (e *economicsConfig) UnmarshalJSON(data []byte) error {
+	type plain economicsConfig
+	var decoded struct {
+		plain
+		Baseline *int64 `json:"block_used_baseline_bytes"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*e = economicsConfig(decoded.plain)
+	if decoded.Baseline != nil {
+		e.baselineSet = true
+		e.BlockUsedBaselineBytes = *decoded.Baseline
+	}
+	return nil
+}
+
 type clientConfig struct {
 	Username string `json:"username"`
 	Password string `json:"password"`

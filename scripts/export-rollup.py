@@ -7,8 +7,8 @@ document to stdout. The export document carries counters, events and
 gateway_status rows in the gateway DB's field shape, so the rollup
 computation below is unchanged from the former sqlite version.
 Economics still come from an optional gateway config file (--config,
-or /etc/nntp-proxy/config.json when present): the export document has
-no economics, so without a config economics is {} and every pool_cap
+or /etc/nntp-proxy/config.json when present). This script ignores the new
+export economics map, so without a config economics is {} and every pool_cap
 falls back to DEFAULT_POOL_CAP. No usernames/passwords from the config
 are exported: economics fields are whitelisted.
 
