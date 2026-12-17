@@ -93,7 +93,7 @@ test("publish: writes status-only snapshot + archive, carries economics forward"
   assert.ok(lines.length > 0);
   const firstRow = JSON.parse(lines[0]!);
   assert.deepEqual(Object.keys(firstRow), ["counter", "minute", "res", "value", "gw", "sv"]);
-  assert.equal(firstRow.gw, "nntp-proxy-ord"); // gateway_id from the live fixture
+  assert.equal(firstRow.gw, "example-gateway"); // gateway_id from the live fixture
   assert.equal(firstRow.sv, 1);
 });
 
