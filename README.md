@@ -14,7 +14,19 @@ Install the binary as `/usr/local/bin/nntp-proxy`, create the `nntp-proxy` syste
 
 The same binary also listens on port 9119 with the configured TLS certificate. Configure each client with that server and a unique `clients` username and password; set each provider's upstream `username` and `password` in the listener configuration. These are secrets: restrict the config to mode 0600. The binary warns at startup when group or other permissions are set.
 
-The gateway pools provider connections and tries unmetered providers in observed age-bucket hit-rate order, then block providers only after all unmetered providers miss. Article dates are learned from headers; requests without a known date use the unknown bucket. GROUP holds a provider connection for article-number requests until another GROUP or disconnect. Unsupported commands receive a 500 response. Five consecutive provider errors open a five-minute circuit, followed by one probe. Provider attempts also increment `usenet.client.<username>.attempts`, `.hits`, and `.bytes`.
+GROUP holds a provider connection for article-number requests until another GROUP or disconnect. Unsupported commands receive a 500 response. Provider attempts also increment `usenet.client.<username>.attempts`, `.hits`, and `.bytes`.
+
+### Provider selection
+
+The gateway does not round-robin, and it does not spread load evenly. For each article it builds a fresh provider order. Article dates are learned from headers; requests without a known date use the unknown bucket. The order is:
+
+1. Block accounts go last. Unmetered providers are always tried first.
+2. A provider with recorded attempts for the article's age bucket ranks before one with none.
+3. Within that, the higher observed hit rate for the bucket wins. Ties keep configuration order.
+
+The gateway tries providers in that order and returns the first hit. A miss or an error moves the request to the next provider. Because the order follows measured hit rates, one strong provider can carry nearly all traffic while the rest stay idle as fallback. That is the expected state, not a fault.
+
+Each provider has a fixed connection pool, capped by its `max_connections`. Client connections never map one-to-one to upstream connections; each request borrows a pooled connection and returns it. If the first provider's pool is full, a request waits up to 15 seconds for a free slot. On timeout the request counts as a failure for that provider and moves to the next one in the order. Five consecutive failures open a five-minute circuit for that provider: it is skipped entirely, one probe request tests it after the cooldown, and a success restores it.
 
 Run `nntp-proxy stats status --config /etc/nntp-proxy/config.json` for provider state, breaker, pool usage and last event. The SQLite `events` table records breaker trips and recoveries, upstream authentication failures, pool saturation, and block remaining thresholds (25%, 10%, 5%). An external watchdog may consume these events. The article cache is deferred.
 

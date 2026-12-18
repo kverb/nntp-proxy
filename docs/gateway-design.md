@@ -135,3 +135,48 @@ Action taxonomy — the alert names the class and whose move it is:
 - Block low/exhausted: The operator's move only if the rescue stats justify a
   refill; the alert carries the measured rescue rate so the decision is
   priced, not guessed.
+
+## Provider selection as built (status, 2026-12-18)
+
+The gateway described above is built and in production. Clients use the
+single gateway entry; the per-provider ports remain configured as fallback
+listeners. The Cloudflare article cache is still deferred. This section is
+the precise selection policy the code implements; it refines the policy
+sketch in "What the gateway does per request" and "What the stats buy
+dynamically" above.
+
+Ordering is computed fresh for every article request. There is no
+round-robin and no load spreading:
+
+1. Block accounts (economics type `block`) sort after all unmetered
+   providers, whatever their hit rate.
+2. Providers with recorded attempts in the article's age bucket sort
+   before providers with no history in that bucket.
+3. Among providers with history, higher hit rate (hits / attempts) for
+   that bucket wins. The sort is stable, so ties keep configuration
+   order.
+
+The gateway walks the order and returns the first hit. A miss or an
+error advances the walk to the next provider, so completion is the
+union of all providers, as designed. One refinement on the original
+sketch: error rates do not feed the ranking. Errors feed only the
+circuit breaker below; the ranking is hit-rate history alone. A
+consequence is that the order is self-reinforcing: the provider with
+the best recorded hit rate is asked first for nearly every article,
+and while it keeps hitting, the others are never consulted. Long
+stretches where a single provider carries all traffic are the normal
+output of this policy.
+
+Connections: each provider has a fixed pool sized by its economics
+`max_connections` (default 10). Client connections never map 1:1 to
+upstream connections; a request borrows a pooled connection and
+returns it. If the chosen provider's pool is exhausted, the request
+waits up to 15 seconds for a slot. A pool timeout counts as a failure
+for that provider and the walk moves to the next provider, so excess
+concurrency spills down the order rather than queueing indefinitely.
+
+Circuit breaker: five consecutive failures on a provider open a
+five-minute circuit. While open, the provider is skipped entirely.
+After the cooldown, one probe request is admitted; a success closes
+the circuit and resets the failure count, a failure reopens it.
+GROUP pins a provider connection for the session, as designed.
