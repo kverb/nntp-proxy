@@ -6,8 +6,10 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/mail"
 	"strconv"
@@ -38,6 +40,7 @@ type provider struct {
 	gw                                  *gateway
 	pool                                *connectionPool
 	history                             map[string]history
+	recovery                            map[recoveryKey]recoveryCounts
 	times                               map[string]timing
 	mu                                  sync.Mutex
 
@@ -91,6 +94,7 @@ func newGateway(c config, db *sql.DB, engine *counterEngine, emit func(attempt))
 		}
 		g.providers = append(g.providers, p)
 	}
+	g.loadRecovery()
 	g.stop = make(chan struct{})
 	g.done = make(chan struct{})
 	initial := append([]*provider(nil), g.providers...)
@@ -540,15 +544,21 @@ func (g *gateway) byID(c net.Conn, client, cmd, arg string, group *groupSession)
 	buf := articleBuffers.Get().(*[]byte)
 	defer recycle(buf)
 	busy := false
-	cleanMiss := false
+	var misses []*provider
+	explorationPending := true
 	allMiss := true
 	routes, bucket := g.ordered(arg, cmd)
 	budget := 15 * time.Second
-	first := true
+
 	overflow := !g.cfg.DisableOverflow
 	for len(routes) > 0 {
 		if routes[0].p.block() && !allMiss {
 			break
+		}
+		if len(misses) > 0 && len(routes) > 1 && routes[0].p.block() == routes[1].p.block() {
+			explore := explorationPending && rand.IntN(100) == 0
+			explorationPending = false
+			selectRecovery(routes, misses, bucket, group.p, explore)
 		}
 		var u *upstreamConn
 		var e error
@@ -559,7 +569,7 @@ func (g *gateway) byID(c net.Conn, client, cmd, arg string, group *groupSession)
 			u = group.conn
 			borrowed = false
 		} else {
-			idx, u, e = choose(routes, client, &budget, first && overflow)
+			idx, u, e = choose(routes, client, &budget, len(misses) == 0 && overflow)
 			if idx != 0 {
 				overflow = false
 			}
@@ -567,6 +577,9 @@ func (g *gateway) byID(c net.Conn, client, cmd, arg string, group *groupSession)
 		p := routes[idx].p
 		routes = append(routes[:idx], routes[idx+1:]...)
 		if e == errBusy || e == errBenched {
+			if e == errBenched && len(misses) == 0 {
+				preferIndependent(routes, p)
+			}
 			busy = busy || e == errBusy
 			allMiss = false
 			continue
@@ -594,19 +607,23 @@ func (g *gateway) byID(c net.Conn, client, cmd, arg string, group *groupSession)
 		}
 		p.result(good)
 		if !good {
+			var timeout net.Error
+			if len(misses) == 0 && errors.As(e, &timeout) && timeout.Timeout() {
+				preferIndependent(routes, p)
+			}
 			allMiss = false
 			continue
 		}
-		p.observe(bucket, cmd, first, a.Result == "hit", time.Since(started))
-		first = false
+		p.observe(bucket, cmd, len(misses) == 0, a.Result == "hit", time.Since(started))
+		p.observeRecovery(misses, bucket, a.Result == "hit")
 		if a.Result == "miss" {
-			cleanMiss = true
+			misses = append(misses, p)
 			continue
 		}
 		_, err := c.Write(data)
 		return err == nil
 	}
-	if cleanMiss && !busy {
+	if len(misses) > 0 && !busy {
 		_, err := fmt.Fprint(c, "430 No such article\r\n")
 		return err == nil
 	}

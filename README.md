@@ -34,17 +34,35 @@ If the preferred pool is busy, the gateway gives it a head start. For an availab
 alternative hit time − preferred hit time + alternative miss time × (1 − p) / p
 ```
 
-Timing uses moving averages per command, including body transfer, with a 100 ms initial estimate. The threshold ranges from 10 ms to 15 seconds. With equal hit times and 50 ms misses, a 10% backup gets a 450 ms threshold and a 90% backup gets 10 ms. A provider with fewer than 20 observations gets 500 ms. A backup below 10% with fewer than 20 first-choice observations gets a one-second trial threshold once it has 20 total observations. These are heuristics. A request tries one alternative at a time. An overflow miss sends it back to the preferred provider. Set top-level `"disable_overflow": true` to wait for the preferred provider until the queue budget expires before trying another provider.
+Timing uses moving averages per command, including body transfer, with a 100 ms initial estimate. The threshold ranges from 10 ms to 15 seconds. With equal hit times and 50 ms misses, a 10% backup gets a 450 ms threshold and a 90% backup gets 10 ms. A provider with fewer than 20 observations gets 500 ms. A backup below 10% with fewer than 20 first-choice observations gets a one-second trial threshold once it has 20 total observations. These are heuristics. A request tries one alternative at a time. After an overflow miss the preferred provider remains eligible for recovery. Set top-level `"disable_overflow": true` to wait for the preferred provider until the queue budget expires before trying another provider.
 
 Queue waits share a 15-second budget per command, separate from network timeouts. Local contention never counts as an upstream failure or article attempt. After the budget expires the gateway may still try immediately available unlimited providers. Block accounts are eligible only after clean misses on the unlimited tier. Five consecutive upstream failures open a five-minute circuit, followed by one recovery probe.
 
 Run `nntp-proxy stats status --config /etc/nntp-proxy/config.json` for provider state, breaker, pool usage and last event. Changed snapshots are published once per second. The pool details show idle and pinned sockets, active and waiting counts by username, cumulative waits, wait milliseconds and queue timeouts since startup. A wait includes a short wait before overflow. Legacy sessions use the empty username. SQLite events include breaker trips and recoveries, upstream authentication failures and block remaining thresholds (25%, 10%, 5%). Pool contention is aggregated in status to avoid writing an event per wait.
 
+### Backbone-aware article recovery
+
+Give providers that share article storage the same `economics.backbone` label. Matching ignores case and surrounding whitespace. Leave unknown backbones empty. A shared label does not merge connection pools. It also leaves providers eligible for ordinary overflow when a preferred provider is busy.
+
+After a genuine message-ID miss, the gateway estimates each remaining provider's chance of finding the article given each earlier miss. For example, if A and B share storage and C is independent, C usually gets the next attempt after A misses. B remains eligible. Before any miss, a network timeout or open circuit favors a different backbone on the next attempt. Errors and local congestion never supply evidence about article availability.
+
+The starting estimates are heuristics with the weight of 20 observations.
+
+| Relationship to the provider that missed | Initial recovery probability |
+| --- | ---: |
+| Same known backbone | 5% |
+| Either backbone unknown | 25% |
+| Different known backbones | 40% |
+
+For each ordered pair, results from other ages refine that starting estimate. The current age bucket then updates it using the refined estimate as 20 observations. With multiple previous misses the gateway uses the lowest pairwise estimate to avoid treating correlated misses as independent. The gateway persists per-age counts as `recovery/<candidate>/after/<missed>/<age>/attempts` and `hits` in the normal counter flush, with URL-escaped provider names. It rebuilds all-age totals at startup.
+
+Within the current economic tier the gateway minimizes estimated time per successful recovery, `(queue wait + p × hit time + (1 − p) × miss time) / p`. Queue wait is estimated from queued work, active capacity and command timing. The first recovery choice with multiple providers in one tier has a 1% chance of sampling an immediately available provider in that tier. This gives lower-ranked providers opportunities to learn. Exploration never bypasses the unlimited tier or adds parallel requests.
+
 ## Counters and reports
 
 Run `nntp-proxy stats --config /etc/nntp-proxy/config.json --days 30`; omit `--days` for all history. `--db /path/to/stats.db` reads a database directly; with `--db`, use `--sample-rate` to specify the rate used when collecting the data (otherwise it defaults to 1). The report includes attempts, hits, completion, bytes, sole-source, rescue and age hit rates. Existing v1 attempts tables are not read by this command.
 
-Listeners may optionally include an `economics` object as shown in the example. Set `type` to `unlimited` or `block`; `price_cents` is the price for the term (zero or null means unknown), and `currency` is its currency. Unlimited accounts use `term_months` and `renews_at` (YYYY-MM-DD). Block accounts use `block_total_bytes`, `block_used_baseline_bytes` for consumption before proxy accounting, and `block_started_at` (YYYY-MM-DD). Dates may be null or omitted. `max_connections` caps the gateway pool for that provider (default 10); `backbone` is informational. Legacy listeners share the same connection budget.
+Listeners may optionally include an `economics` object as shown in the example. Set `type` to `unlimited` or `block`; `price_cents` is the price for the term (zero or null means unknown), and `currency` is its currency. Unlimited accounts use `term_months` and `renews_at` (YYYY-MM-DD). Block accounts use `block_total_bytes`, `block_used_baseline_bytes` for consumption before proxy accounting, and `block_started_at` (YYYY-MM-DD). Dates may be null or omitted. `max_connections` caps the gateway pool for that provider (default 10); `backbone` informs recovery routing. Legacy listeners share the same connection budget.
 
 With a config, stats adds a cost section for each listener with economics, regardless of `--days`. Unlimited accounts show the last 30 days of bytes, days until renewal when known, and the term price per decimal GB when the renewal date, term, price and traffic are known. The term starts `term_months` before the configured renewal date. Block consumption is the baseline plus proxy bytes since the block start; if the start is omitted, all recorded bytes are used. Remaining bytes are floored at zero. Burn is bytes in the last 14 days divided by 14, limited to the block start if later; the projected date uses this daily average. Cost windows use the same overlapping bucket rule as `--days`, so compacted buckets may include traffic just before a boundary. `--db` alone has no listener economics and therefore no cost sections.
 

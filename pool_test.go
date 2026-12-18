@@ -159,11 +159,13 @@ func TestOverflowCost(t *testing.T) {
 	}
 }
 
-func TestOverflowMissReturnsToPrimary(t *testing.T) {
+func TestSameBackboneOverflowMissReturnsToPrimary(t *testing.T) {
 	g, _ := testGateway(t)
 	primary := g.providers[0]
 	primary.history["unknown"] = history{hits: 100, total: 100}
-	alt := &provider{gw: g, cfg: listenerConfig{Name: "alt"}, pool: newPool(1)}
+	primary.cfg.Economics.Backbone = "shared"
+	alt := recoveryProvider("alt", "shared")
+	alt.gw = g
 	alt.loadHistory()
 	alt.history["unknown"] = history{hits: 99, total: 100}
 	g.providers = append(g.providers, alt)
@@ -186,6 +188,9 @@ func TestOverflowMissReturnsToPrimary(t *testing.T) {
 	}
 	if alt.history["unknown"].firstTotal != 1 || primary.history["unknown"].firstTotal != 0 {
 		t.Fatal("wrong first choice")
+	}
+	if primary.recovery[recoveryKey{alt, "unknown"}] != (recoveryCounts{1, 1}) || len(alt.recovery) != 0 {
+		t.Fatal("expected only the overflow miss to produce recovery evidence")
 	}
 }
 
