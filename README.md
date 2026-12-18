@@ -1,6 +1,8 @@
 # nntp-proxy
 
-A TLS-terminating NNTP proxy for observing per-provider article attempts. It is a TLS-terminating MITM by design, as with the nginx setup it replaces. NZBGet must trust the client-facing certificate. Upstream connections use TLS with normal certificate and hostname verification.
+A TLS-terminating NNTP proxy for observing per-provider article attempts. It is a TLS-terminating MITM gateway. Usenet downloaders must trust the client-facing certificate. Upstream connections use TLS with normal certificate and hostname verification.
+
+I made this for simplifying downloader configuration, and making sharing usenet provider subscriptions easier. Instead of configuring each upstream provider in your download client (like NZBGet), just point one server to this NNTP gateway. The gateway holds the configuration for upstream providers, can track its own statistics per client, recording article success/failure and self-regulate the upstream provider pool. 
 
 ## Build and configure
 
@@ -15,10 +17,6 @@ The same binary also listens on port 9119 with the configured TLS certificate. C
 The gateway pools provider connections and tries unmetered providers in observed age-bucket hit-rate order, then block providers only after all unmetered providers miss. Article dates are learned from headers; requests without a known date use the unknown bucket. GROUP holds a provider connection for article-number requests until another GROUP or disconnect. Unsupported commands receive a 500 response. Five consecutive provider errors open a five-minute circuit, followed by one probe. Provider attempts also increment `usenet.client.<username>.attempts`, `.hits`, and `.bytes`.
 
 Run `nntp-proxy stats status --config /etc/nntp-proxy/config.json` for provider state, breaker, pool usage and last event. The SQLite `events` table records breaker trips and recoveries, upstream authentication failures, pool saturation, and block remaining thresholds (25%, 10%, 5%). An external watchdog may consume these events. The article cache is deferred.
-
-## Cutover
-
-Keep the existing nginx stream configuration as the documented fallback. Start this proxy on shadow ports 9101–9107 alongside nginx. Point test NZBGet server entries at the shadow ports and validate TLS, downloads, misses and statistics. Move production ports 9001–9007 one at a time: stop or remove the nginx stream listener for that port, change the corresponding proxy port, and restart the proxy. Validate each provider before moving the next. To revert, stop the proxy listener and restore the corresponding nginx stream listener and its original configuration.
 
 ## Counters and reports
 
