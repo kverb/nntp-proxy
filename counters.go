@@ -149,7 +149,9 @@ func (e *counterEngine) record(a attempt) {
 	e.pending[prefix+seg]++
 	e.pending[prefix+"bytes"] += a.Bytes
 	age := prefix + "age." + ageBucket(a) + "."
-	e.pending[age+"attempts"]++
+	if a.Result == "hit" || a.Result == "miss" {
+		e.pending[age+"attempts"]++
+	}
 	if a.Result == "hit" {
 		e.pending[age+"hits"]++
 	}

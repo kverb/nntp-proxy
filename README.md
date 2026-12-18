@@ -14,27 +14,37 @@ Install the binary as `/usr/local/bin/nntp-proxy`, create the `nntp-proxy` syste
 
 The same binary also listens on port 9119 with the configured TLS certificate. Configure each client with that server and a unique `clients` username and password; set each provider's upstream `username` and `password` in the listener configuration. These are secrets: restrict the config to mode 0600. The binary warns at startup when group or other permissions are set.
 
-GROUP holds a provider connection for article-number requests until another GROUP or disconnect. Unsupported commands receive a 500 response. Provider attempts also increment `usenet.client.<username>.attempts`, `.hits`, and `.bytes`.
+GROUP holds a provider connection for article-number requests. A message-ID request can use the same socket when the selected provider matches. Another GROUP, reauthentication, a failed connection or disconnect releases it. The gateway closes a pinned session after one minute waiting for the next command. Unsupported commands receive a 500 response. Provider attempts also increment `usenet.client.<username>.attempts`, `.hits`, and `.bytes`.
+
+### Connection sharing
+
+Set each listener's `economics.max_connections` to the account limit available to this process (default 10). For two downloaders with 32 connections each and a provider limit of 50, configure 50 on that listener and give the downloaders distinct usernames. When all 64 requests target that provider, up to 50 run and 14 wait. The next slot goes to the waiting username with the fewest active connections. Arrival order breaks ties. Running transfers finish normally, so equal shares are a target under sustained demand.
+
+The pool covers idle, in-flight, pinned, connecting and legacy sockets. Listeners with the same upstream host:port and configured upstream username share the smallest configured cap. Legacy sessions use a fresh socket and count as one scheduling identity. Different endpoints or processes have independent budgets, even if the provider bills them to the same account.
 
 ### Provider selection
 
-The gateway does not round-robin, and it does not spread load evenly. For each article it builds a fresh provider order. Article dates are learned from headers; requests without a known date use the unknown bucket. The order is:
+The gateway ranks unlimited providers ahead of block accounts. It learns article dates from headers and uses the unknown age bucket when the date is unavailable. It loads historical counters once at startup and updates routing in memory. Within each tier, the gateway ranks by hit rate for the age bucket, adding one hit and one miss to smooth small samples. Providers with no history come last within a tier. Configuration order breaks ties.
 
-1. Block accounts go last. Unmetered providers are always tried first.
-2. A provider with recorded attempts for the article's age bucket ranks before one with none.
-3. Within that, the higher observed hit rate for the bucket wins. Ties keep configuration order.
+A backup that mostly sees another provider's misses may have a misleadingly low hit rate. After 20 first-choice hits or misses in a bucket, routing uses those results separately from rescue attempts. New age-bucket counts exclude errors. Historical counts written by earlier versions may include errors.
 
-The gateway tries providers in that order and returns the first hit. A miss or an error moves the request to the next provider. Because the order follows measured hit rates, one strong provider can carry nearly all traffic while the rest stay idle as fallback. That is the expected state, not a fault.
+If the preferred pool is busy, the gateway gives it a head start. For an available unlimited alternative with hit probability `p`, the estimated wait threshold is
 
-Each provider has a fixed connection pool, capped by its `max_connections`. Client connections never map one-to-one to upstream connections; each request borrows a pooled connection and returns it. If the first provider's pool is full, a request waits up to 15 seconds for a free slot. On timeout the request counts as a failure for that provider and moves to the next one in the order. Five consecutive failures open a five-minute circuit for that provider: it is skipped entirely, one probe request tests it after the cooldown, and a success restores it.
+```text
+alternative hit time − preferred hit time + alternative miss time × (1 − p) / p
+```
 
-Run `nntp-proxy stats status --config /etc/nntp-proxy/config.json` for provider state, breaker, pool usage and last event. The SQLite `events` table records breaker trips and recoveries, upstream authentication failures, pool saturation, and block remaining thresholds (25%, 10%, 5%). An external watchdog may consume these events. The article cache is deferred.
+Timing uses moving averages per command, including body transfer, with a 100 ms initial estimate. The threshold ranges from 10 ms to 15 seconds. With equal hit times and 50 ms misses, a 10% backup gets a 450 ms threshold and a 90% backup gets 10 ms. A provider with fewer than 20 observations gets 500 ms. A backup below 10% with fewer than 20 first-choice observations gets a one-second trial threshold once it has 20 total observations. These are heuristics. A request tries one alternative at a time. An overflow miss sends it back to the preferred provider. Set top-level `"disable_overflow": true` to wait for the preferred provider until the queue budget expires before trying another provider.
+
+Queue waits share a 15-second budget per command, separate from network timeouts. Local contention never counts as an upstream failure or article attempt. After the budget expires the gateway may still try immediately available unlimited providers. Block accounts are eligible only after clean misses on the unlimited tier. Five consecutive upstream failures open a five-minute circuit, followed by one recovery probe.
+
+Run `nntp-proxy stats status --config /etc/nntp-proxy/config.json` for provider state, breaker, pool usage and last event. Changed snapshots are published once per second. The pool details show idle and pinned sockets, active and waiting counts by username, cumulative waits, wait milliseconds and queue timeouts since startup. A wait includes a short wait before overflow. Legacy sessions use the empty username. SQLite events include breaker trips and recoveries, upstream authentication failures and block remaining thresholds (25%, 10%, 5%). Pool contention is aggregated in status to avoid writing an event per wait.
 
 ## Counters and reports
 
 Run `nntp-proxy stats --config /etc/nntp-proxy/config.json --days 30`; omit `--days` for all history. `--db /path/to/stats.db` reads a database directly; with `--db`, use `--sample-rate` to specify the rate used when collecting the data (otherwise it defaults to 1). The report includes attempts, hits, completion, bytes, sole-source, rescue and age hit rates. Existing v1 attempts tables are not read by this command.
 
-Listeners may optionally include an `economics` object as shown in the example. Set `type` to `unlimited` or `block`; `price_cents` is the price for the term (zero or null means unknown), and `currency` is its currency. Unlimited accounts use `term_months` and `renews_at` (YYYY-MM-DD). Block accounts use `block_total_bytes`, `block_used_baseline_bytes` for consumption before proxy accounting, and `block_started_at` (YYYY-MM-DD). Dates may be null or omitted. `max_connections` caps the gateway pool for that provider (default 10); `backbone` is informational. The legacy listeners retain their original connection behavior.
+Listeners may optionally include an `economics` object as shown in the example. Set `type` to `unlimited` or `block`; `price_cents` is the price for the term (zero or null means unknown), and `currency` is its currency. Unlimited accounts use `term_months` and `renews_at` (YYYY-MM-DD). Block accounts use `block_total_bytes`, `block_used_baseline_bytes` for consumption before proxy accounting, and `block_started_at` (YYYY-MM-DD). Dates may be null or omitted. `max_connections` caps the gateway pool for that provider (default 10); `backbone` is informational. Legacy listeners share the same connection budget.
 
 With a config, stats adds a cost section for each listener with economics, regardless of `--days`. Unlimited accounts show the last 30 days of bytes, days until renewal when known, and the term price per decimal GB when the renewal date, term, price and traffic are known. The term starts `term_months` before the configured renewal date. Block consumption is the baseline plus proxy bytes since the block start; if the start is omitted, all recorded bytes are used. Remaining bytes are floored at zero. Burn is bytes in the last 14 days divided by 14, limited to the block start if later; the projected date uses this daily average. Cost windows use the same overlapping bucket rule as `--days`, so compacted buckets may include traffic just before a boundary. `--db` alone has no listener economics and therefore no cost sections.
 

@@ -116,11 +116,11 @@ func TestSweepMissAndErrors(t *testing.T) {
 	}{{"miss", true, "430"}, {"errors", false, "503"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, _ := testGateway(t)
-			p := &provider{cfg: listenerConfig{Name: "two", Upstream: "invalid"}, gw: g, slots: make(chan struct{}, 1), low: map[int]bool{}}
+			p := &provider{cfg: listenerConfig{Name: "two", Upstream: "invalid"}, gw: g, pool: newPool(1), low: map[int]bool{}}
 			g.providers = append(g.providers, p)
 			if tc.miss {
 				a, b := net.Pipe()
-				p.slots <- struct{}{}
+				p.pool.reserve("", 0)
 				p.release(&upstreamConn{Conn: a, r: bufio.NewReader(a)}, true)
 				go func() { defer b.Close(); bufio.NewReader(b).ReadString('\n'); fmt.Fprint(b, "430 No such article\r\n") }()
 			}
@@ -151,13 +151,13 @@ func TestIdleExpiry(t *testing.T) {
 	p.cfg.Upstream = "invalid"
 	a, b := net.Pipe()
 	defer b.Close()
-	p.slots <- struct{}{}
+	p.pool.reserve("", 0)
 	p.release(&upstreamConn{Conn: a, r: bufio.NewReader(a)}, true)
-	p.idle[0].idleSince = time.Now().Add(-61 * time.Second)
-	if _, err := p.acquire(); err == nil {
+	p.pool.idle[0].idleSince = time.Now().Add(-61 * time.Second)
+	if _, err := p.acquire("", time.Second, nil); err == nil {
 		t.Fatal("expired connection was reused")
 	}
-	if len(p.idle) != 0 {
+	if len(p.pool.idle) != 0 {
 		t.Fatal("expired connection retained")
 	}
 }
@@ -178,7 +178,7 @@ func TestDeadPooledConnectionRetriesFresh(t *testing.T) {
 	g, e := testGateway(t)
 	p := g.providers[0]
 	a, b := net.Pipe()
-	p.slots <- struct{}{}
+	p.pool.reserve("", 0)
 	p.release(&upstreamConn{Conn: a, r: bufio.NewReader(a)}, true)
 	b.Close()
 	if got := gatewayCommand(t, g, "STAT <test@example>"); !strings.HasPrefix(got, "223") {
@@ -211,7 +211,7 @@ func TestGroupRetryOnDeadPooled(t *testing.T) {
 	g, _ := testGateway(t)
 	p := g.providers[0]
 	a, b := net.Pipe()
-	p.slots <- struct{}{}
+	p.pool.reserve("", 0)
 	p.release(&upstreamConn{Conn: a, r: bufio.NewReader(a)}, true)
 	b.Close()
 	if got := gatewayCommand(t, g, "GROUP alt.test"); !strings.HasPrefix(got, "211") {
@@ -237,7 +237,7 @@ func TestRetryThenFreshFailsCountsOnce(t *testing.T) {
 	g, e := testGateway(t)
 	p := g.providers[0]
 	a, b := net.Pipe()
-	p.slots <- struct{}{}
+	p.pool.reserve("", 0)
 	p.release(&upstreamConn{Conn: a, r: bufio.NewReader(a)}, true)
 	b.Close()
 	if got := gatewayCommand(t, g, "STAT <test@example>"); !strings.HasPrefix(got, "503") {
@@ -257,7 +257,7 @@ func TestPinnedReusedDeathCountsAttempt(t *testing.T) {
 	g, e := testGateway(t)
 	p := g.providers[0]
 	a, b := net.Pipe()
-	p.slots <- struct{}{}
+	p.pool.reserve("", 0)
 	p.release(&upstreamConn{Conn: a, r: bufio.NewReader(a)}, true)
 	go func() {
 		defer b.Close()

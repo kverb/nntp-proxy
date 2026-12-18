@@ -68,14 +68,15 @@ type clientConfig struct {
 	Password string `json:"password"`
 }
 type config struct {
-	Clients       []clientConfig   `json:"clients"`
-	ListenAddress string           `json:"listen_address"`
-	Cert          string           `json:"tls_cert"`
-	Key           string           `json:"tls_key"`
-	DB            string           `json:"sqlite_path"`
-	Listeners     []listenerConfig `json:"listeners"`
-	Stats         statsConfig      `json:"stats"`
-	Export        *exportConfig    `json:"export"`
+	DisableOverflow bool             `json:"disable_overflow"`
+	Clients         []clientConfig   `json:"clients"`
+	ListenAddress   string           `json:"listen_address"`
+	Cert            string           `json:"tls_cert"`
+	Key             string           `json:"tls_key"`
+	DB              string           `json:"sqlite_path"`
+	Listeners       []listenerConfig `json:"listeners"`
+	Stats           statsConfig      `json:"stats"`
+	Export          *exportConfig    `json:"export"`
 }
 type attempt struct {
 	TS                       time.Time
@@ -101,7 +102,7 @@ func openDB(path string) (*sql.DB, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
-	_, e = db.Exec(`PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS events (ts TEXT NOT NULL, kind TEXT NOT NULL, provider TEXT NOT NULL, detail TEXT NOT NULL); CREATE TABLE IF NOT EXISTS gateway_status (provider TEXT PRIMARY KEY, state TEXT NOT NULL, breaker TEXT NOT NULL, pool_in_use INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS counters (counter TEXT NOT NULL, minute TEXT NOT NULL, res TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(counter, minute, res));`)
+	_, e = db.Exec(`PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS events (ts TEXT NOT NULL, kind TEXT NOT NULL, provider TEXT NOT NULL, detail TEXT NOT NULL); CREATE TABLE IF NOT EXISTS pool_status(provider TEXT PRIMARY KEY, details TEXT NOT NULL); CREATE TABLE IF NOT EXISTS gateway_status (provider TEXT PRIMARY KEY, state TEXT NOT NULL, breaker TEXT NOT NULL, pool_in_use INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS counters (counter TEXT NOT NULL, minute TEXT NOT NULL, res TEXT NOT NULL, value INTEGER NOT NULL, PRIMARY KEY(counter, minute, res));`)
 	if e != nil {
 		db.Close()
 		return nil, e
@@ -527,6 +528,7 @@ func run() error {
 		listeners = append(listeners, ln)
 	}
 	gw := newGateway(c, db, engine, emit)
+	defer gw.close()
 	gatewayListener, e := net.Listen("tcp", net.JoinHostPort(c.ListenAddress, "9119"))
 	if e != nil {
 		for _, x := range listeners {
@@ -559,7 +561,9 @@ func run() error {
 				go func() {
 					defer wg.Done()
 					defer conns.Delete(conn)
-					serveConn(conn, l, emit, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+					gw.providers[i].legacy(conn, func() {
+						serveConn(conn, l, emit, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+					})
 				}()
 			}
 		}()
@@ -594,7 +598,6 @@ func run() error {
 	acceptWG.Wait()
 	conns.Range(func(k, v any) bool { k.(net.Conn).Close(); return true })
 	wg.Wait()
-	gw.close()
 	stopStats()
 	return nil
 }
